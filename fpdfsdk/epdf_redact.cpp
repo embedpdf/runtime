@@ -499,7 +499,8 @@ EPDFPage_ApplyRedactions(FPDF_PAGE page,
     *out_removed_annot_count = 0;
   }
 
-  CPDF_Page* pPage = CPDFPageFromFPDFPage(page);
+  ScopedFPDFPageView page_view(page);
+  CPDF_Page* pPage = page_view.Get();
   if (!pPage || count < 0 || (count > 0 && !marks) || (marks && count == 0)) {
     return false;
   }
