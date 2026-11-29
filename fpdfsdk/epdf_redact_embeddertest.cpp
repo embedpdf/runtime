@@ -1766,6 +1766,52 @@ TEST_F(EPDFRedactEmbedderTest, AnImageThatCannotBeDecodedFailsTheApply) {
   EXPECT_FALSE(EPDFPage_ApplyRedactions(page.get(), nullptr, 0, nullptr));
 }
 
+TEST_F(EPDFRedactEmbedderTest, MovedMarkRedactsItsNewPositionInTheSavedLayer) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 120] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>",
+      StreamObject("",
+                   "BT /F1 20 Tf 10 80 Td (KEEP) Tj "
+                   "0 -50 Td (REMOVE) Tj ET"),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Annot /Subtype /Redact /Rect [5 75 150 105] >>",
+  });
+  for (bool apply_all : {false, true}) {
+    SCOPED_TRACE(apply_all ? "all marks" : "selected mark");
+    OpenedPdf opened = OpenPdf(input, /*layer=*/true);
+    ASSERT_TRUE(opened.doc);
+    ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+    ASSERT_TRUE(page);
+    ASSERT_EQ(L"KEEP\r\nREMOVE", ReadText(page.get()));
+    ScopedFPDFAnnotation mark(FPDFPage_GetAnnot(page.get(), 0));
+    ASSERT_TRUE(mark);
+
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(opened.doc.get()));
+    const FS_RECTF moved{5, 55, 150, 25};
+    ASSERT_TRUE(EPDFAnnot_SetRect(mark.get(), &moved));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(opened.doc.get()));
+
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(opened.doc.get()));
+    const FPDF_ANNOTATION selected[] = {mark.get()};
+    ASSERT_TRUE(EPDFPage_ApplyRedactions(page.get(),
+                                         apply_all ? nullptr : selected,
+                                         apply_all ? 0 : 1, nullptr));
+    ASSERT_TRUE(FPDFPage_GenerateContent(page.get()));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(opened.doc.get()));
+
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    ScopedSavedDoc saved_doc = OpenScopedSavedDocument();
+    ASSERT_TRUE(saved_doc);
+    ScopedSavedPage saved_page = LoadScopedSavedPage(0);
+    ASSERT_TRUE(saved_page);
+    EXPECT_EQ(L"KEEP", ReadText(saved_page.get()));
+    ExpectNoSentinel(CPDFDocumentFromFPDFDocument(saved_doc.get()), "REMOVE");
+  }
+}
+
 // Marks passed to EPDFPage_ApplyRedactions are applied, in any order; the
 // page's other marks stay.
 TEST_F(EPDFRedactEmbedderTest, ApplyingSomeMarksLeavesTheOthers) {

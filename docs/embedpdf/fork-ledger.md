@@ -78,13 +78,15 @@ upstream accessor to the same state needs the same seam.
 ### view-scope
 **Rule.** A base document resolves references through the current `CPDF_DocumentViewScope`: the
 effective view (the base as a layer sees it) or the frozen base. Read entry points open a scope.
+`EPDFPage_ApplyRedactions` holds the page's view while selecting marks and applying their regions.
 **Why.** One frozen base serves many layers, and a reference must resolve to the version this
 layer sees.
 **Where.** `cpdf_document_view_scope.{h,cpp}`, `CPDF_BaseDocument`, read entry points in
 `fpdfsdk/`. Every function in `epdf_annot.cpp` opens one before it walks the document's objects.
 **Guarded by.** `cpdf_base_document_unittest.cpp`, `cpdf_layer_document_unittest.cpp`,
 `EPDFAnnotEmbedderTest.ReadsResolveThroughTheLayer`,
-`EPDFPageLabelsEmbedderTest.WritesInALayerTransaction` (`FPDF_GetPageLabel`).
+`EPDFPageLabelsEmbedderTest.WritesInALayerTransaction` (`FPDF_GetPageLabel`),
+`EPDFRedactEmbedderTest.MovedMarkRedactsItsNewPositionInTheSavedLayer`.
 **When upstream touches this.** A new entry point that walks objects beyond its own page opens a
 scope, whether it reads or writes: `FPDFPage_Flatten()` writes one page but reads every page's
 `/Annots`. Without a scope, a base page with layer `/Annots` crashes the view detector.
