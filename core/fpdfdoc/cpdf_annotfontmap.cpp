@@ -611,9 +611,21 @@ CPDF_AnnotFontMap::PrepareFontResources() {
     if (font_obj_num != 0) {
       prepared.font_resources->SetNewFor<CPDF_Reference>(entry.alias, doc_,
                                                          font_obj_num);
-    } else {
-      prepared.font_resources->SetFor(entry.alias, font_dict->Clone());
+      continue;
     }
+
+    if (install_dr_entry_ && static_cast<int>(i) == da_entry_ &&
+        entry.source == Source::kDocumentFontDict) {
+      RetainPtr<const CPDF_Dictionary> dr_fonts = GetDrFontDict(doc_);
+      if (dr_fonts &&
+          dr_fonts->GetObjectFor(entry.alias.AsStringView()) == font_dict) {
+        prepared.inline_dr_alias = entry.alias;
+        prepared.font_resources->SetFor(entry.alias,
+                                        font_dict->CloneForHolder(doc_));
+        continue;
+      }
+    }
+    prepared.font_resources->SetFor(entry.alias, font_dict->Clone());
   }
   return prepared;
 }
@@ -622,6 +634,15 @@ RetainPtr<CPDF_Dictionary> CPDF_AnnotFontMap::PublishFontResources(
     PreparedFontResources prepared) {
   if (!doc_ || !prepared.font_resources) {
     return nullptr;
+  }
+  // Acrobat needs the /DR font to be indirect. Give the staged copy its
+  // number only when publishing, and share it with the form.
+  const ByteString& alias = prepared.inline_dr_alias;
+  if (!alias.IsEmpty()) {
+    prepared.font_resources->ConvertToIndirectObjectFor(alias, doc_);
+    RetainPtr<const CPDF_Dictionary> font =
+        prepared.font_resources->GetDictFor(alias.AsStringView());
+    InstallDrEntry(alias, font.Get());
   }
   bool da_published = false;
   for (PreparedFontResources::StagedEntry& staged : prepared.registered) {

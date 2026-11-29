@@ -101,6 +101,9 @@ class CPDF_AnnotFontMap final {
     // Direct. Foreign (document) fonts are already in it; registered fonts
     // are added at Publish.
     RetainPtr<CPDF_Dictionary> font_resources;
+    // A copy of the inline /DR font lives at this key until Publish gives it
+    // an object number and installs the reference in both dictionaries.
+    ByteString inline_dr_alias;
     std::vector<StagedEntry> registered;
   };
   std::optional<PreparedFontResources> PrepareFontResources();
