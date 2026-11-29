@@ -45,7 +45,3 @@ EPDFLayerEmbedderTest.LayerDiagnosticsRejectPlainDocuments The test checks a pla
 FPDFViewEmbedderTest.UnSupportedOperationsLoadCustomDocument EPDF_LoadBaseDocument doesn't call the unsupported-feature handler; the engine doesn't set one.
 FPDFViewEmbedderTest.DocumentHasValidCrossReferenceTable FPDF_DocumentHasValidCrossReferenceTable reports false on a layer; the engine doesn't call it.
 FPDFViewEmbedderTest.LoadDocumentWithEmptyXRefConsistently FPDF_DocumentHasValidCrossReferenceTable reports false on a layer; the engine doesn't call it.
-
-# --- Fork bugs found by layer mode.
-EPDFRedactEmbedderTest.FullyRemovedSpanLeavesNoPropertyOrStructureResidue BUG (rule view-scope): EPDFPage_ApplyRedactions reads references without a CPDF_DocumentViewScope (ApplyAllRedactionsCore), so it can read the base's old version of an object the layer changed.
-EPDFAnnotEmbedderTest.ApplyRedactionFallsBackToRectForNonFiniteQuad BUG (rule view-scope): applying a redaction (EPDFPage_ApplyRedactions) reads references without a CPDF_DocumentViewScope.

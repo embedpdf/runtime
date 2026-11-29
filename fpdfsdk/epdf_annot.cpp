@@ -4537,13 +4537,15 @@ EPDFAnnot_GetDrawingRect(FPDF_ANNOTATION annot,
   if (!context || !rect) {
     return false;
   }
-  RetainPtr<CPDF_Dictionary> dict = context->GetMutableAnnotDict();
+  const CPDF_Dictionary* dict = context->GetAnnotDict();
   CPDF_Document* doc = context->GetPage()->GetDocument();
   if (!dict || !doc) {
     return false;
   }
-  // Generating only when drawn: asking where it draws writes nothing.
-  CPDF_Annot drawn(std::move(dict), doc,
+  // Generating only when drawn, from a dictionary read as a render reads it:
+  // asking where it draws writes nothing. Taken for writing, the dictionary
+  // would be copied into a layer.
+  CPDF_Annot drawn(pdfium::WrapRetain(const_cast<CPDF_Dictionary*>(dict)), doc,
                    CPDF_Annot::MissingAppearance::kGenerateWhenDrawn);
   std::optional<CFX_FloatRect> box = drawn.GetDrawingRect(
       static_cast<CPDF_Annot::AppearanceMode>(appearanceMode));
