@@ -3,6 +3,7 @@
 
 #include "public/epdf_form.h"
 
+#include <set>
 #include <string>
 #include <vector>
 
@@ -14,7 +15,9 @@
 #include "core/fpdfapi/parser/cpdf_document.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
+#include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
+#include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
 #include "public/epdf_action.h"
@@ -2277,6 +2280,150 @@ TEST_F(EPDFFormEmbedderTest, NewFieldAppearanceIsAFormXObject) {
   ASSERT_TRUE(normal);
   EXPECT_EQ("XObject", normal->GetDict()->GetNameFor("Type"));
   EXPECT_EQ("Form", normal->GetDict()->GetNameFor("Subtype"));
+  UnloadPage(page);
+}
+
+namespace {
+
+// The number of the stream the widget |widget| names as its normal
+// appearance, or 0.
+uint32_t NormalStreamOf(CPDF_Document* doc, uint32_t widget) {
+  RetainPtr<const CPDF_Dictionary> dict =
+      ToDictionary(doc->GetIndirectObject(widget));
+  RetainPtr<const CPDF_Dictionary> ap = dict ? dict->GetDictFor("AP") : nullptr;
+  RetainPtr<const CPDF_Stream> normal = ap ? ap->GetStreamFor("N") : nullptr;
+  return normal ? normal->GetObjNum() : 0;
+}
+
+// What the stream |objnum| draws.
+std::string ContentOf(CPDF_Document* doc, uint32_t objnum) {
+  RetainPtr<const CPDF_Stream> stream =
+      ToStream(doc->GetIndirectObject(objnum));
+  if (!stream) {
+    return std::string();
+  }
+  auto acc = pdfium::MakeRetain<CPDF_StreamAcc>(std::move(stream));
+  acc->LoadAllDataFiltered();
+  const ByteStringView bytes(acc->GetSpan());
+  return std::string(bytes.unterminated_c_str(), bytes.GetLength());
+}
+
+}  // namespace
+
+// A field's redraw is a new stream every time, for a text field, a combo box
+// and a list box as for the other kinds: the stream its widget named is not
+// written into, so it still draws what it drew.
+TEST_F(EPDFFormEmbedderTest, RedrawIsANewStreamEveryTime) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document());
+  ScopedFPDFWideString one = GetFPDFWideString(L"One");
+  ScopedFPDFWideString two = GetFPDFWideString(L"Two");
+  FPDF_WIDESTRING options[] = {one.get(), two.get()};
+  float bottom = 200;
+  for (int family : {EPDF_FORMFIELD_FAMILY_TEXT, EPDF_FORMFIELD_FAMILY_COMBOBOX,
+                     EPDF_FORMFIELD_FAMILY_LISTBOX}) {
+    SCOPED_TRACE(testing::Message() << "field family " << family);
+    const std::wstring name = L"field" + std::to_wstring(family);
+    const uint32_t field = EPDFForm_CreateField(
+        document(), family, GetFPDFWideString(name).get(), 0);
+    ASSERT_GT(field, 0u);
+    const uint32_t widget =
+        CreateWidgetAnnot(page, 20, bottom, 180, bottom + 30);
+    ASSERT_GT(widget, 0u);
+    bottom += 40;
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+    if (family != EPDF_FORMFIELD_FAMILY_TEXT) {
+      ASSERT_TRUE(
+          EPDFForm_SetFieldOptions(document(), field, options, options, 2));
+    }
+    ASSERT_TRUE(
+        EPDFForm_RedrawFieldWidgets(document(), field, nullptr, 0, nullptr));
+    const uint32_t first = NormalStreamOf(doc, widget);
+    ASSERT_GT(first, 0u);
+    const std::string first_content = ContentOf(doc, first);
+    ASSERT_FALSE(first_content.empty());
+
+    // A text field and a combo box draw their value, a list box its options.
+    if (family == EPDF_FORMFIELD_FAMILY_LISTBOX) {
+      ASSERT_TRUE(EPDFForm_SetFieldOptions(document(), field, options + 1,
+                                           options + 1, 1));
+    } else {
+      ASSERT_TRUE(SetOneValue(document(), field, L"Two"));
+    }
+    ASSERT_TRUE(
+        EPDFForm_RedrawFieldWidgets(document(), field, nullptr, 0, nullptr));
+    const uint32_t second = NormalStreamOf(doc, widget);
+    ASSERT_GT(second, 0u);
+    EXPECT_NE(first, second);
+    EXPECT_NE(first_content, ContentOf(doc, second));
+    EXPECT_EQ(first_content, ContentOf(doc, first));
+  }
+  UnloadPage(page);
+}
+
+// Two widgets may name one /AP dictionary and one stream, as a file may hold
+// them. A redraw gives each an /AP and a stream of its own, and writes into
+// neither of the two they shared.
+TEST_F(EPDFFormEmbedderTest, RedrawLeavesASharedAppearanceAlone) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t field =
+      EPDFForm_CreateField(document(), EPDF_FORMFIELD_FAMILY_TEXT,
+                           GetFPDFWideString(L"name").get(), 0);
+  ASSERT_GT(field, 0u);
+  const uint32_t widgets[] = {CreateWidgetAnnot(page, 20, 200, 180, 230),
+                              CreateWidgetAnnot(page, 20, 240, 180, 270)};
+  for (uint32_t widget : widgets) {
+    ASSERT_GT(widget, 0u);
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  }
+
+  // One stream, and one /AP naming it that both widgets name.
+  static constexpr char kShared[] = "0 0 1 rg 0 0 9 9 re f";
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document());
+  auto stream_dict = pdfium::MakeRetain<CPDF_Dictionary>();
+  stream_dict->SetNewFor<CPDF_Name>("Type", "XObject");
+  stream_dict->SetNewFor<CPDF_Name>("Subtype", "Form");
+  RetainPtr<CPDF_Stream> stream = doc->NewIndirect<CPDF_Stream>(stream_dict);
+  stream->SetData(ByteStringView(kShared).unsigned_span());
+  const uint32_t shared_stream = stream->GetObjNum();
+  RetainPtr<CPDF_Dictionary> ap = doc->NewIndirect<CPDF_Dictionary>();
+  ap->SetNewFor<CPDF_Reference>("N", doc, shared_stream);
+  const uint32_t shared_ap = ap->GetObjNum();
+  for (uint32_t widget : widgets) {
+    ToDictionary(doc->GetMutableIndirectObject(widget))
+        ->SetNewFor<CPDF_Reference>("AP", doc, shared_ap);
+    ASSERT_EQ(shared_stream, NormalStreamOf(doc, widget));
+  }
+
+  ASSERT_TRUE(SetOneValue(document(), field, L"Bea"));
+  ASSERT_TRUE(
+      EPDFForm_RedrawFieldWidgets(document(), field, nullptr, 0, nullptr));
+
+  std::set<uint32_t> drawn;
+  for (uint32_t widget : widgets) {
+    RetainPtr<const CPDF_Dictionary> dict =
+        ToDictionary(doc->GetIndirectObject(widget));
+    ASSERT_TRUE(dict);
+    RetainPtr<const CPDF_Object> own_ap = dict->GetObjectFor("AP");
+    ASSERT_TRUE(own_ap);
+    EXPECT_TRUE(own_ap->IsDictionary());
+    const uint32_t normal = NormalStreamOf(doc, widget);
+    EXPECT_NE(0u, normal);
+    EXPECT_NE(shared_stream, normal);
+    drawn.insert(normal);
+  }
+  EXPECT_EQ(2u, drawn.size());
+  EXPECT_EQ(kShared, ContentOf(doc, shared_stream));
+  RetainPtr<const CPDF_Dictionary> kept_ap =
+      ToDictionary(doc->GetIndirectObject(shared_ap));
+  ASSERT_TRUE(kept_ap);
+  RetainPtr<const CPDF_Stream> kept_normal = kept_ap->GetStreamFor("N");
+  ASSERT_TRUE(kept_normal);
+  EXPECT_EQ(shared_stream, kept_normal->GetObjNum());
   UnloadPage(page);
 }
 

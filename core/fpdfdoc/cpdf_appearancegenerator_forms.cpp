@@ -1209,25 +1209,19 @@ bool GenerateFormAPToTarget(APGenerationTarget* target,
   if (!resource_font_dict) {
     return false;  // registered /DA font without a resource: no appearance
   }
-  // A push button's appearance is a new stream every time, as a check box's
-  // are. The stream it had may be another widget's too; it may be a picture
-  // (the button's icon, now or before it was cleared), which is never drawn
+  // A field's appearance is a new stream every time, as a check box's are.
+  // The stream it had may be another widget's too; it may be a picture (a
+  // push button's icon, now or before it was cleared), which is never drawn
   // over; and its resources may still name an icon the button no longer
-  // shows, which would keep that picture in the file. The old stream is not
-  // opened for writing, so nothing of it is copied into a layer. The other
-  // fields write into the stream they have.
-  RetainPtr<CPDF_Stream> normal_stream;
-  if (type != CPDF_AppearanceGenerator::kPushButton) {
-    RetainPtr<CPDF_Dictionary> ap_dict =
-        annot_dict->GetMutableDictFor(pdfium::annotation::kAP);
-    normal_stream = ap_dict ? ap_dict->GetMutableStreamFor("N") : nullptr;
-  }
-  if (!normal_stream) {
-    normal_stream =
-        doc->NewIndirect<CPDF_Stream>(pdfium::MakeRetain<CPDF_Dictionary>());
-    OwnAppearanceDict(doc, annot_dict)
-        ->SetNewFor<CPDF_Reference>("N", doc, normal_stream->GetObjNum());
-  }
+  // shows, which would keep that picture in the file. It also stays as it
+  // reads: a capture taken before the write (public/epdf_capture.h) puts the
+  // widget back with the appearance it named, and an import never replaces a
+  // stream the layer holds. The old stream is not opened for writing, so
+  // nothing of it is copied into a layer.
+  RetainPtr<CPDF_Stream> normal_stream =
+      doc->NewIndirect<CPDF_Stream>(pdfium::MakeRetain<CPDF_Dictionary>());
+  OwnAppearanceDict(doc, annot_dict)
+      ->SetNewFor<CPDF_Reference>("N", doc, normal_stream->GetObjNum());
   normal_stream->SetDataFromStringstreamAndRemoveFilter(&app_stream);
   RetainPtr<CPDF_Dictionary> stream_dict = normal_stream->GetMutableDict();
   // A form XObject, said so: a stream made here has no type yet, and

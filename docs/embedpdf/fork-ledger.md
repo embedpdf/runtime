@@ -359,13 +359,16 @@ met only in buttons other apps made. Either way the icon fit (`/MK /IF`) is read
 upstream's `CPDF_IconFit` and the icon is placed by our own `IconPlacement`, by ISO 32000-2 Table
 250: upstream's own placement (`CPDF_IconFit::GetScale` and `GetImageOffset`, used by its form
 filler) puts an icon whose fit names no `/A` at the bottom left, where the table's default is the
-middle, and reads an icon narrower than one unit as one unit wide. A push button's appearance is
-a new stream on every redraw, as a check box's are: the stream it had may be another widget's or
-a picture the button showed, so it is never written into, and the icon its resources named goes
-with it. Before a form drawer replaces an appearance, a widget whose `/AP` is an indirect object
-gets a copy of its own (`OwnAppearanceDict`), and `epdf_annot.cpp` does the same for `/MK` and
-`/BS` before a setter writes one (`OwnMKForWriting` and `BorderStyleDictForWrite`, both through
-`OwnDictEntry`): another annotation may name the same dictionary. A colour is
+middle, and reads an icon narrower than one unit as one unit wide. A field's appearance is a new
+stream on every redraw, whatever kind the field is: the stream it had may be another widget's or
+a picture a push button showed, so it is never written into, and the icon its resources named
+goes with it. It also stays as it reads, so a capture taken before the redraw
+(`public/epdf_capture.h`) brings the widget back with the appearance it named: an import never
+replaces a stream the layer holds. Before a form drawer replaces an appearance, a widget whose
+`/AP` is an indirect object gets a copy of its own (`OwnAppearanceDict`), and `epdf_annot.cpp`
+does the same for `/MK` and `/BS` before a setter writes one (`OwnMKForWriting` and
+`BorderStyleDictForWrite`, both through `OwnDictEntry`): another annotation may name the same
+dictionary. A colour is
 set as a new array, never written into the one the entry named, which may be an object another
 `/MK` names too. An `/MK` setter that changes nothing writes nothing, and it changes nothing only
 when the entry is well formed and reads as the value (three numbers from 0 to 1, a string, an

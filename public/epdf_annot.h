@@ -1780,14 +1780,15 @@ FPDF_EXPORT int FPDF_CALLCONV EPDFAnnot_GetMKRotation(FPDF_ANNOTATION annot);
 //             as a text field draws them. It replaces whatever the widget
 //             shows, a signature drawn into it included.
 //
-// A push button, a check box, a radio button and a box get new appearance
-// streams every time. The ones they had are not written into and not
-// deleted: one may be another widget's too, or a picture the widget showed,
-// and a save writes only what the document still reaches. So a picture a
-// button no longer names or draws is in no file saved in full afterwards. A
-// text field, a combo box and a list box write into the stream they have.
-// A widget whose /AP is an indirect object, which another widget may name
-// too, gets a copy of its own before an appearance in it is replaced.
+// Every kind gets new appearance streams every time. The ones the widget had
+// are not written into and not deleted: one may be another widget's too, or
+// a picture the widget showed, and a save writes only what the document
+// still reaches. So a picture a button no longer names or draws is in no
+// file saved in full afterwards, and a widget put back from a capture taken
+// before the redraw (public/epdf_capture.h) names an appearance that reads
+// as it did. A widget whose /AP is an indirect object, which another widget
+// may name too, gets a copy of its own before an appearance in it is
+// replaced.
 //
 //   annot - handle to a widget annotation.
 //
