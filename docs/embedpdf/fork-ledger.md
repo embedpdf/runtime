@@ -364,10 +364,13 @@ stream on every redraw, whatever kind the field is: the stream it had may be ano
 a picture a push button showed, so it is never written into, and the icon its resources named
 goes with it. It also stays as it reads, so a capture taken before the redraw
 (`public/epdf_capture.h`) brings the widget back with the appearance it named: an import never
-replaces a stream the layer holds. Before a form drawer replaces an appearance, a widget whose
-`/AP` is an indirect object gets a copy of its own (`OwnAppearanceDict`), and `epdf_annot.cpp`
-does the same for `/MK` and `/BS` before a setter writes one (`OwnMKForWriting` and
-`BorderStyleDictForWrite`, both through `OwnDictEntry`): another annotation may name the same
+replaces a stream the layer holds. What the old appearance said beyond its drawing is said of
+the new one (`NameNormalAppearance`): a new stream takes the `/OC` of the stream it replaces, and
+an `/R` or a `/D` that named that stream, for the widget or for a state, names the new one. A
+rollover or pressed appearance made apart stays. Before a form drawer replaces an appearance, a
+widget whose `/AP` is an indirect object gets a copy of its own (`OwnAppearanceDict`), and
+`epdf_annot.cpp` does the same for `/MK` and `/BS` before a setter writes one (`OwnMKForWriting`
+and `BorderStyleDictForWrite`, both through `OwnDictEntry`): another annotation may name the same
 dictionary. A colour is
 set as a new array, never written into the one the entry named, which may be an object another
 `/MK` names too. An `/MK` setter that changes nothing writes nothing, and it changes nothing only

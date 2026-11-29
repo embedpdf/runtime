@@ -844,6 +844,53 @@ TEST_F(EPDFCaptureEmbedderTest, RedrawnFieldLeavesTheFilesAppearanceAlone) {
   EXPECT_EQ(file_bytes, RawBytesOf(layer.get(), kFileSquareAp));
 }
 
+// A rollover appearance that is the normal one follows a redraw to the new
+// stream, and comes back with it: the capture taken before the write puts
+// /AP back whole, naming under both keys the stream it named.
+TEST_F(EPDFCaptureEmbedderTest, RedrawnFieldComesBackWithItsSameAppearances) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  // The stream the field's /AP names under |key|, or 0.
+  auto named = [&layer](const char* key) -> uint32_t {
+    RetainPtr<const CPDF_Dictionary> dict = DictOf(layer.get(), kMergedField);
+    RetainPtr<const CPDF_Dictionary> ap =
+        dict ? dict->GetDictFor("AP") : nullptr;
+    RetainPtr<const CPDF_Object> entry = ap ? ap->GetObjectFor(key) : nullptr;
+    const CPDF_Reference* ref = ToReference(entry.Get());
+    return ref ? ref->GetRefObjNum() : 0;
+  };
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Bea"));
+  const uint32_t before_ap = named("N");
+  ASSERT_NE(0u, before_ap);
+  WritableDict(layer.get(), kMergedField)
+      ->GetMutableDictFor("AP")
+      ->SetNewFor<CPDF_Reference>(
+          "R", CPDFDocumentFromFPDFDocument(layer.get()), before_ap);
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  const std::string before_bytes = RawBytesOf(layer.get(), before_ap);
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  const std::vector<uint8_t> capture =
+      ExportDict(layer.get(), kMergedField, "AP MK");
+  ASSERT_FALSE(capture.empty());
+  ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Cyrus"));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  const uint32_t after_ap = named("N");
+  ASSERT_NE(0u, after_ap);
+  EXPECT_NE(before_ap, after_ap);
+  EXPECT_EQ(after_ap, named("R"));
+  EXPECT_EQ(before_bytes, RawBytesOf(layer.get(), before_ap));
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  ASSERT_TRUE(ImportDict(layer.get(), capture));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  EXPECT_EQ(before_ap, named("N"));
+  EXPECT_EQ(before_ap, named("R"));
+  EXPECT_EQ(before_bytes, RawBytesOf(layer.get(), before_ap));
+}
+
 // A dictionary captured without deep keys holds no objects: what it refers
 // to is kept as it is.
 TEST_F(EPDFCaptureEmbedderTest, ShallowDictionaryHoldsNoObjects) {

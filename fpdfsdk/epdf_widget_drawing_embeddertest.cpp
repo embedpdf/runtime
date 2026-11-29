@@ -3943,3 +3943,205 @@ TEST_F(EPDFWidgetDrawingEmbedderTest, AnIconEntryThatNamesNoFormIsNoIcon) {
   ASSERT_TRUE(EPDFAnnot_ClearMKIcon(button.get(), EPDF_MK_ICON_I));
   EXPECT_FALSE(DictOf(button.get())->GetDictFor("MK")->KeyExist("I"));
 }
+
+namespace {
+
+// The object number `dict` names under `key`, or 0 when the entry is no
+// reference.
+uint32_t NamedUnder(const CPDF_Dictionary* dict, ByteStringView key) {
+  RetainPtr<const CPDF_Object> entry = dict ? dict->GetObjectFor(key) : nullptr;
+  const CPDF_Reference* named = ToReference(entry.Get());
+  return named ? named->GetRefObjNum() : 0;
+}
+
+// A widget of the document below: its number, and the streams of its normal
+// appearance as the file holds them, by state for a check box or a radio
+// button.
+struct FileWidget {
+  const char* kind;
+  uint32_t number = 0;
+  // Without states.
+  uint32_t normal = 0;
+  // With states: the two streams, and the dictionary of them /R names, an
+  // object of its own.
+  uint32_t yes = 0;
+  uint32_t off = 0;
+  uint32_t rollover_states = 0;
+};
+
+constexpr uint32_t kLayer = 6;
+
+// One page with a widget of every kind, each merged with its field. Every
+// normal appearance is a stream in the layer `kLayer`, which is off. A widget
+// without states names that one stream as /N, /R and /D. A check box and a
+// radio button name their two under /N and under /D, and under /R a
+// dictionary of the two that is an object of its own. The last widget, a
+// text field, has a rollover appearance made apart.
+std::string MakeEveryKind(std::vector<FileWidget>* widgets, uint32_t* apart) {
+  std::vector<std::string> objects = {
+      "",  // 1: the catalog, written once the widgets have their numbers.
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "",  // 3: the page, likewise.
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /ZapfDingbats >>",
+      "<< /Type /OCG /Name (Secret) >>",
+  };
+  auto add = [&objects](std::string body) {
+    objects.push_back(std::move(body));
+    return static_cast<uint32_t>(objects.size());
+  };
+  auto ref = [](uint32_t number) { return std::to_string(number) + " 0 R"; };
+  const std::string in_layer =
+      "/Type /XObject /Subtype /Form /BBox [0 0 160 24] /OC " + ref(kLayer);
+  auto widget = [&](const std::string& name, const std::string& entries,
+                    int row, const std::string& ap) {
+    const int bottom = 20 + 30 * row;
+    return add("<< /Type /Annot /Subtype /Widget /T (" + name + ") " + entries +
+               " /DA (/Helv 12 Tf 0 g) /F 4 /Rect [20 " +
+               std::to_string(bottom) + " 180 " + std::to_string(bottom + 24) +
+               "] /P 3 0 R /AP << " + ap + " >> >>");
+  };
+
+  struct Kind {
+    const char* name;
+    const char* entries;
+    bool states;
+  };
+  static constexpr Kind kKinds[] = {
+      {"text", "/FT /Tx /V (Old)", false},
+      {"combo", "/FT /Ch /Ff 131072 /Opt [(One) (Two)] /V (One)", false},
+      {"list", "/FT /Ch /Opt [(One) (Two)] /V (One)", false},
+      {"button", "/FT /Btn /Ff 65536 /MK << /CA (Go) >>", false},
+      {"icon", "/FT /Btn /Ff 65536 /MK << /TP 1 >>", false},
+      {"box", "/FT /Sig", false},
+      {"check", "/FT /Btn /V /Off /AS /Off /MK << /CA (4) >>", true},
+      {"radio", "/FT /Btn /Ff 32768 /V /Off /AS /Off", true},
+  };
+  int row = 0;
+  for (const Kind& kind : kKinds) {
+    FileWidget file{kind.name};
+    if (kind.states) {
+      file.yes = add(Stream(in_layer, "0 0 1 rg 2 2 16 16 re f"));
+      file.off = add(Stream(in_layer, "0 0 1 RG 2 2 16 16 re S"));
+      const std::string both =
+          "<< /Yes " + ref(file.yes) + " /Off " + ref(file.off) + " >>";
+      file.rollover_states = add(both);
+      file.number = widget(
+          kind.name, kind.entries, row++,
+          "/N " + both + " /D " + both + " /R " + ref(file.rollover_states));
+    } else {
+      file.normal = add(Stream(in_layer, "0 0 1 rg 0 0 9 9 re f"));
+      const std::string one = ref(file.normal);
+      file.number = widget(kind.name, kind.entries, row++,
+                           "/N " + one + " /R " + one + " /D " + one);
+    }
+    widgets->push_back(file);
+  }
+  FileWidget own{"apart"};
+  own.normal = add(Stream(in_layer, "0 0 1 rg 0 0 9 9 re f"));
+  *apart = add(Stream("/Type /XObject /Subtype /Form /BBox [0 0 160 24]",
+                      "1 0 0 rg 0 0 9 9 re f"));
+  own.number = widget("apart", "/FT /Tx /V (Old)", row++,
+                      "/N " + ref(own.normal) + " /R " + ref(*apart));
+  widgets->push_back(own);
+
+  std::string all;
+  for (const FileWidget& file : *widgets) {
+    all += ref(file.number) + " ";
+  }
+  objects[0] =
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [" + all +
+      "] /DA (/Helv 12 Tf 0 g) /DR << /Font << /Helv 4 0 R /ZaDb 5 0 R >> >> "
+      ">> /OCProperties << /OCGs [" +
+      ref(kLayer) + "] /D << /OFF [" + ref(kLayer) + "] >> >> >>";
+  objects[2] =
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 320] /Resources << >> "
+      "/Annots [" +
+      all + "] >>";
+  return MakePdf(objects);
+}
+
+}  // namespace
+
+// A redraw of any kind of field gives the widget new streams, and what its
+// appearance said beyond its drawing is said of them: each new stream is in
+// the layer the stream it replaces was in, and a rollover or pressed
+// appearance that was the normal one is the new normal one. A rollover
+// appearance made apart stays, and so does a dictionary of states that is an
+// object of its own, which another widget may name.
+TEST_F(EPDFWidgetDrawingEmbedderTest,
+       ARedrawKeepsTheLayerAndTheSameAppearances) {
+  std::vector<FileWidget> widgets;
+  uint32_t apart = 0;
+  const std::string bytes = MakeEveryKind(&widgets, &apart);
+  embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+      bytes.data(), bytes.size(), nullptr));
+  ASSERT_TRUE(doc);
+  ScopedFPDFPage page(FPDF_LoadPage(doc.get(), 0));
+  ASSERT_TRUE(page);
+  ASSERT_EQ(static_cast<int>(widgets.size()),
+            FPDFPage_GetAnnotCount(page.get()));
+  for (int index = 0; index < FPDFPage_GetAnnotCount(page.get()); ++index) {
+    ScopedFPDFAnnotation annot(FPDFPage_GetAnnot(page.get(), index));
+    ASSERT_TRUE(annot);
+    ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(annot.get()))
+        << widgets[index].kind;
+  }
+
+  CPDF_Document* pdf = CPDFDocumentFromFPDFDocument(doc.get());
+  auto dict_of = [pdf](uint32_t number) {
+    return ToDictionary(pdf->GetOrParseIndirectObject(number));
+  };
+  // The new stream `stream` stands for `replaced`: another object, in the
+  // same layer.
+  auto stands_for = [](const CPDF_Stream* stream, uint32_t replaced) {
+    return stream && stream->GetObjNum() != 0 &&
+           stream->GetObjNum() != replaced &&
+           NamedUnder(stream->GetDict().Get(), "OC") == kLayer;
+  };
+  for (const FileWidget& file : widgets) {
+    SCOPED_TRACE(file.kind);
+    RetainPtr<const CPDF_Dictionary> widget = dict_of(file.number);
+    ASSERT_TRUE(widget);
+    RetainPtr<const CPDF_Dictionary> ap = widget->GetDictFor("AP");
+    ASSERT_TRUE(ap);
+    if (file.yes == 0) {
+      RetainPtr<const CPDF_Stream> normal = ap->GetStreamFor("N");
+      EXPECT_TRUE(stands_for(normal.Get(), file.normal));
+      if (std::string(file.kind) == "apart") {
+        EXPECT_EQ(apart, NamedUnder(ap.Get(), "R"));
+        continue;
+      }
+      const uint32_t drawn = normal ? normal->GetObjNum() : 0;
+      EXPECT_EQ(drawn, NamedUnder(ap.Get(), "R"));
+      EXPECT_EQ(drawn, NamedUnder(ap.Get(), "D"));
+      continue;
+    }
+    RetainPtr<const CPDF_Dictionary> normal =
+        ToDictionary(ap->GetDirectObjectFor("N"));
+    RetainPtr<const CPDF_Dictionary> pressed =
+        ToDictionary(ap->GetDirectObjectFor("D"));
+    RetainPtr<const CPDF_Dictionary> rollover =
+        ToDictionary(ap->GetDirectObjectFor("R"));
+    ASSERT_TRUE(normal);
+    ASSERT_TRUE(pressed);
+    ASSERT_TRUE(rollover);
+    const std::pair<const char*, uint32_t> states[] = {{"Yes", file.yes},
+                                                       {"Off", file.off}};
+    for (const auto& [state, replaced] : states) {
+      SCOPED_TRACE(state);
+      RetainPtr<const CPDF_Stream> stream = normal->GetStreamFor(state);
+      EXPECT_TRUE(stands_for(stream.Get(), replaced));
+      const uint32_t drawn = stream ? stream->GetObjNum() : 0;
+      EXPECT_EQ(drawn, NamedUnder(pressed.Get(), state));
+      EXPECT_EQ(drawn, NamedUnder(rollover.Get(), state));
+    }
+    // The widget's /R is a copy of its own now. The object it named is as
+    // the file holds it.
+    EXPECT_EQ(0u, NamedUnder(ap.Get(), "R"));
+    RetainPtr<const CPDF_Dictionary> shared = dict_of(file.rollover_states);
+    ASSERT_TRUE(shared);
+    EXPECT_EQ(file.yes, NamedUnder(shared.Get(), "Yes"));
+    EXPECT_EQ(file.off, NamedUnder(shared.Get(), "Off"));
+  }
+}

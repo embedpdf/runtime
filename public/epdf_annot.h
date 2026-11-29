@@ -1786,9 +1786,11 @@ FPDF_EXPORT int FPDF_CALLCONV EPDFAnnot_GetMKRotation(FPDF_ANNOTATION annot);
 // still reaches. So a picture a button no longer names or draws is in no
 // file saved in full afterwards, and a widget put back from a capture taken
 // before the redraw (public/epdf_capture.h) names an appearance that reads
-// as it did. A widget whose /AP is an indirect object, which another widget
-// may name too, gets a copy of its own before an appearance in it is
-// replaced.
+// as it did. A new stream is in the layer (/OC) the stream it replaces was
+// in, and a rollover or pressed appearance (/R, /D) that named that stream,
+// for the widget or for a state, names the new one; one made apart stays as
+// it is. A widget whose /AP is an indirect object, which another widget may
+// name too, gets a copy of its own before an appearance in it is replaced.
 //
 //   annot - handle to a widget annotation.
 //

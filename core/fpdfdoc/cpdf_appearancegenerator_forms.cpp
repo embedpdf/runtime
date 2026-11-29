@@ -17,6 +17,7 @@
 #include <optional>
 #include <sstream>
 #include <utility>
+#include <vector>
 
 #include "constants/annotation_common.h"
 #include "constants/appearance.h"
@@ -540,6 +541,119 @@ RetainPtr<CPDF_Dictionary> OwnAppearanceDict(CPDF_Document* doc,
   return annot_dict->GetOrCreateDictFor(pdfium::annotation::kAP);
 }
 
+// A widget's new normal appearance: the stream |objnum|, for the state
+// |state| (/Off, /Yes) or for a widget without states when |state| is empty.
+struct NormalAppearance {
+  ByteString state;
+  uint32_t objnum;
+};
+
+// The stream a normal appearance (an /AP's /N) holds for |state|: the stream
+// it is for a widget without states, else the one under the state's name.
+RetainPtr<const CPDF_Stream> NormalStreamFor(const CPDF_Object* normal,
+                                             const ByteString& state) {
+  if (!normal) {
+    return nullptr;
+  }
+  if (state.IsEmpty()) {
+    return pdfium::WrapRetain(normal->AsStream());
+  }
+  const CPDF_Dictionary* states =
+      normal->IsStream() ? nullptr : normal->AsDictionary();
+  return states ? states->GetStreamFor(state.AsStringView()) : nullptr;
+}
+
+// Makes |key| (/R or /D) of a widget's own /AP name |appearance|'s stream
+// where it named the stream |replaced|: the entry itself for a widget
+// without states, else the entry's state. Its states may be an indirect
+// object, which another widget may name too, so the widget gets a copy of
+// them first.
+void FollowReplacedStream(CPDF_Document* doc,
+                          CPDF_Dictionary* ap,
+                          const ByteString& key,
+                          const NormalAppearance& appearance,
+                          uint32_t replaced) {
+  RetainPtr<const CPDF_Object> entry = ap->GetObjectFor(key.AsStringView());
+  if (!entry) {
+    return;
+  }
+  if (appearance.state.IsEmpty()) {
+    const CPDF_Reference* named = entry->AsReference();
+    if (named && named->GetRefObjNum() == replaced) {
+      ap->SetNewFor<CPDF_Reference>(key, doc, appearance.objnum);
+    }
+    return;
+  }
+  RetainPtr<const CPDF_Object> held =
+      ap->GetDirectObjectFor(key.AsStringView());
+  const CPDF_Dictionary* states =
+      held && !held->IsStream() ? held->AsDictionary() : nullptr;
+  if (!states) {
+    return;
+  }
+  RetainPtr<const CPDF_Object> member =
+      states->GetObjectFor(appearance.state.AsStringView());
+  const CPDF_Reference* named = member ? member->AsReference() : nullptr;
+  if (!named || named->GetRefObjNum() != replaced) {
+    return;
+  }
+  if (entry->IsReference()) {
+    ap->SetFor(key, states->CloneForHolder(doc));
+  }
+  ap->GetMutableDictFor(key.AsStringView())
+      ->SetNewFor<CPDF_Reference>(appearance.state, doc, appearance.objnum);
+}
+
+// Names a widget's new normal appearance, in an /AP of its own
+// (OwnAppearanceDict()). The streams are new and the ones they replace are
+// read only, so what the old appearance said beyond its drawing is said
+// again here:
+//  - the layer it shows in: a new stream takes the /OC of the stream it
+//    replaces, the one of its state;
+//  - which other appearances are the same one: an /R or a /D that named the
+//    replaced stream, for the widget or for the state, names the new one. A
+//    rollover or pressed appearance made apart stays as it is.
+void NameNormalAppearance(CPDF_Document* doc,
+                          CPDF_Dictionary* annot_dict,
+                          const std::vector<NormalAppearance>& appearances) {
+  RetainPtr<const CPDF_Dictionary> old_ap =
+      annot_dict->GetDictFor(pdfium::annotation::kAP);
+  RetainPtr<const CPDF_Object> old_normal =
+      old_ap ? old_ap->GetDirectObjectFor("N") : nullptr;
+
+  RetainPtr<CPDF_Dictionary> ap = OwnAppearanceDict(doc, annot_dict);
+  for (const NormalAppearance& appearance : appearances) {
+    RetainPtr<const CPDF_Stream> replaced =
+        NormalStreamFor(old_normal.Get(), appearance.state);
+    if (!replaced) {
+      continue;
+    }
+    RetainPtr<const CPDF_Object> layer =
+        replaced->GetDict()->GetObjectFor("OC");
+    RetainPtr<CPDF_Stream> stream =
+        layer ? ToStream(doc->GetMutableIndirectObject(appearance.objnum))
+              : nullptr;
+    if (stream) {
+      stream->GetMutableDict()->SetFor("OC", layer->CloneForHolder(doc));
+    }
+    if (replaced->GetObjNum() != 0) {
+      for (const char* key : {"R", "D"}) {
+        FollowReplacedStream(doc, ap.Get(), key, appearance,
+                             replaced->GetObjNum());
+      }
+    }
+  }
+
+  if (appearances.size() == 1 && appearances.front().state.IsEmpty()) {
+    ap->SetNewFor<CPDF_Reference>("N", doc, appearances.front().objnum);
+    return;
+  }
+  RetainPtr<CPDF_Dictionary> states = ap->SetNewFor<CPDF_Dictionary>("N");
+  for (const NormalAppearance& appearance : appearances) {
+    states->SetNewFor<CPDF_Reference>(appearance.state, doc, appearance.objnum);
+  }
+}
+
 // True for a push button that draws no caption beside its icon: one that
 // shows its icon alone (/MK /TP 1), and one that shows both (2 to 6) when it
 // has an icon and no caption. GenerateIconButtonAP() draws these.
@@ -1057,8 +1171,8 @@ void GenerateIconButtonAP(APGenerationTarget* target,
   }
   const uint32_t normal_obj_num = CreateFormXObjectStream(
       doc, content, dims.bbox, dims.matrix, std::move(resources));
-  OwnAppearanceDict(doc, target->persistent_annot_dict)
-      ->SetNewFor<CPDF_Reference>("N", doc, normal_obj_num);
+  NameNormalAppearance(doc, target->persistent_annot_dict,
+                       {{ByteString(), normal_obj_num}});
 }
 
 bool GenerateFormAPToTarget(APGenerationTarget* target,
@@ -1220,8 +1334,6 @@ bool GenerateFormAPToTarget(APGenerationTarget* target,
   // nothing of it is copied into a layer.
   RetainPtr<CPDF_Stream> normal_stream =
       doc->NewIndirect<CPDF_Stream>(pdfium::MakeRetain<CPDF_Dictionary>());
-  OwnAppearanceDict(doc, annot_dict)
-      ->SetNewFor<CPDF_Reference>("N", doc, normal_stream->GetObjNum());
   normal_stream->SetDataFromStringstreamAndRemoveFilter(&app_stream);
   RetainPtr<CPDF_Dictionary> stream_dict = normal_stream->GetMutableDict();
   // A form XObject, said so: a stream made here has no type yet, and
@@ -1236,6 +1348,8 @@ bool GenerateFormAPToTarget(APGenerationTarget* target,
   if (drawn_icon != 0) {
     NameButtonIcon(resources.Get(), doc, drawn_icon);
   }
+  NameNormalAppearance(doc, annot_dict,
+                       {{ByteString(), normal_stream->GetObjNum()}});
   return true;
 }
 
@@ -1408,8 +1522,7 @@ void CPDF_AppearanceGenerator::GenerateBoxFormAP(CPDF_Document* doc,
   // too, or a drawing someone placed in this one.
   const uint32_t normal_obj_num =
       CreateFormXObjectStream(doc, content, dims.bbox, dims.matrix);
-  OwnAppearanceDict(doc, annot_dict)
-      ->SetNewFor<CPDF_Reference>("N", doc, normal_obj_num);
+  NameNormalAppearance(doc, annot_dict, {{ByteString(), normal_obj_num}});
 }
 
 // static
@@ -1460,9 +1573,8 @@ void CPDF_AppearanceGenerator::GenerateCheckboxFormAP(
     on_state = "Yes";
   }
 
-  RetainPtr<CPDF_Dictionary> n_dict = ap_dict->SetNewFor<CPDF_Dictionary>("N");
-  n_dict->SetNewFor<CPDF_Reference>("Off", doc, off_obj_num);
-  n_dict->SetNewFor<CPDF_Reference>(on_state, doc, yes_obj_num);
+  NameNormalAppearance(doc, annot_dict,
+                       {{"Off", off_obj_num}, {on_state, yes_obj_num}});
 
   if (!annot_dict->KeyExist("AS")) {
     annot_dict->SetNewFor<CPDF_Name>("AS", "Off");
@@ -1574,9 +1686,8 @@ void CPDF_AppearanceGenerator::GenerateRadioButtonFormAP(
     }
   }
 
-  RetainPtr<CPDF_Dictionary> n_dict = ap_dict->SetNewFor<CPDF_Dictionary>("N");
-  n_dict->SetNewFor<CPDF_Reference>("Off", doc, off_obj_num);
-  n_dict->SetNewFor<CPDF_Reference>(on_state, doc, yes_obj_num);
+  NameNormalAppearance(doc, annot_dict,
+                       {{"Off", off_obj_num}, {on_state, yes_obj_num}});
 
   if (!annot_dict->KeyExist("AS")) {
     annot_dict->SetNewFor<CPDF_Name>("AS", "Off");
