@@ -1364,6 +1364,35 @@ TEST_F(EPDFAnnotEmbedderTest, DrawingARedactionMarkWithoutAppearanceWritesNone) 
   EPDF_ReleaseBaseDocument(base);
 }
 
+// Asking where a mark without an appearance draws (redact_annot.pdf) only
+// reads it: on a layer the mark's dictionary is not copied in, so the layer
+// holds as little afterwards as before.
+TEST_F(EPDFAnnotEmbedderTest, AskingWhereAMarkDrawsLeavesALayerAlone) {
+  FileAccessForTesting base_access("redact_annot.pdf");
+  EPDF_BASE_DOCUMENT base = EPDF_LoadBaseDocument(&base_access, nullptr);
+  ASSERT_TRUE(base);
+  {
+    ScopedFPDFDocument layer(
+        EPDFLayer_OpenLayer(base, nullptr, nullptr, nullptr));
+    ASSERT_TRUE(layer);
+    ScopedFPDFPage page(FPDF_LoadPage(layer.get(), 0));
+    ASSERT_TRUE(page);
+    ScopedFPDFAnnotation mark(FPDFPage_GetAnnot(page.get(), 0));
+    ASSERT_EQ(FPDF_ANNOT_REDACT, FPDFAnnot_GetSubtype(mark.get()));
+    ASSERT_FALSE(FPDFAnnot_HasKey(mark.get(), "AP"));
+    ASSERT_EQ(0u, EPDFLayer_GetPromotedObjectCount(layer.get()));
+
+    FS_RECTF drawn = {};
+    ASSERT_TRUE(EPDFAnnot_GetDrawingRect(
+        mark.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL, &drawn));
+    EXPECT_GT(drawn.right, drawn.left);
+    EXPECT_GT(drawn.top, drawn.bottom);
+    EXPECT_FALSE(FPDFAnnot_HasKey(mark.get(), "AP"));
+    EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(layer.get()));
+  }
+  EPDF_ReleaseBaseDocument(base);
+}
+
 TEST_F(EPDFAnnotEmbedderTest, DrawingRectIsWhereTheAppearanceIsDrawn) {
   embedpdf_test::ScopedTestDocument doc(NewTestDocument());
   ASSERT_TRUE(doc);

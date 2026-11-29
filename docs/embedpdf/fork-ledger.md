@@ -118,10 +118,12 @@ saved.
 edits, and the copy happens outside any transaction. On a frozen base it writes shared state.
 **Where.** Const walks in the content parser, `cpdf_interactiveform.cpp`, `cpdf_nametree.cpp`
 (`CreateForReading`), `cpdf_linklist.cpp` and `cpdf_annotlist.cpp`; in-memory appearances in
-`cpdf_annot.cpp`. Writes that read first: the field pruning in `fpdf_flatten.cpp` compares fields
-read const and takes an array mutable only when an entry goes.
+`cpdf_annot.cpp`, and where one draws (`EPDFAnnot_GetDrawingRect` in `epdf_annot.cpp`). Writes
+that read first: the field pruning in `fpdf_flatten.cpp` compares fields read const and takes an
+array mutable only when an entry goes.
 **Guarded by.** `cpdf_read_only_graph_guard_unittest.cpp`,
 `EPDFAnnotEmbedderTest.DrawingARedactionMarkWithoutAppearanceWritesNone`,
+`EPDFAnnotEmbedderTest.AskingWhereAMarkDrawsLeavesALayerAlone`,
 `EPDFStampResizeEmbedderTest.ADrawingFromALayersPageLeavesTheLayerAlone`; layer mode's list of
 tests that write (`testing/embedpdf_layer_mode_writers.txt`): a test that only reads must leave
 nothing in a layer.
