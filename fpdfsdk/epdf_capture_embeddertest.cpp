@@ -286,6 +286,16 @@ uint32_t CreateSquare(FPDF_DOCUMENT doc, int page_index, uint32_t objnum) {
   return Recolor(doc, objnum, 0, 1, 0);
 }
 
+// Writes |text| as the text field |field_objnum|'s value and draws its
+// widgets again, as a value write does.
+bool Fill(FPDF_DOCUMENT doc, uint32_t field_objnum, const std::wstring& text) {
+  ScopedFPDFWideString value = GetFPDFWideString(text);
+  FPDF_WIDESTRING values[] = {value.get()};
+  return EPDFForm_SetFieldValue(doc, field_objnum, EPDF_FORM_VALUE_SCALAR,
+                                values, 1) &&
+         EPDFForm_RedrawFieldWidgets(doc, field_objnum, nullptr, 0, nullptr);
+}
+
 // The objects of the document of pages below.
 constexpr uint32_t kPageTree = 2;
 constexpr uint32_t kCover = 3;
@@ -751,6 +761,134 @@ TEST_F(EPDFCaptureEmbedderTest, DroppedDictionaryComesBackWhole) {
   EXPECT_EQ("Square", DictOf(reopened.get(), 20)->GetNameFor("Subtype"));
   EXPECT_EQ(appearance, NormalAppearanceOf(reopened.get(), 20));
   EXPECT_EQ(bytes, RawBytesOf(reopened.get(), appearance));
+}
+
+// A field filled in a second time comes back as its first fill left it: the
+// redraw gave its widget a new appearance and left the one it had as it
+// read, so the capture taken before the write brings the widget back naming
+// that one, with its bytes, also after a save and reopen dropped it.
+TEST_F(EPDFCaptureEmbedderTest, RedrawnFieldComesBackWithItsAppearance) {
+  for (bool reopen : {false, true}) {
+    SCOPED_TRACE(reopen ? "reopened between redraw and import"
+                        : "same session");
+    ScopedFPDFDocument layer = OpenLayer();
+    ASSERT_TRUE(layer);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+    ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Bea"));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+    const uint32_t before_ap = NormalAppearanceOf(layer.get(), kMergedField);
+    ASSERT_NE(0u, before_ap);
+    const std::string before_bytes = RawBytesOf(layer.get(), before_ap);
+    ASSERT_FALSE(before_bytes.empty());
+
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+    const std::vector<uint8_t> capture =
+        ExportDict(layer.get(), kMergedField, "AP MK");
+    ASSERT_FALSE(capture.empty());
+    ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Cyrus"));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+    const uint32_t after_ap = NormalAppearanceOf(layer.get(), kMergedField);
+    ASSERT_NE(0u, after_ap);
+    EXPECT_NE(before_ap, after_ap);
+    EXPECT_NE(before_bytes, RawBytesOf(layer.get(), after_ap));
+    EXPECT_EQ(before_bytes, RawBytesOf(layer.get(), before_ap));
+
+    ScopedFPDFDocument target = reopen ? Reopen(layer.get()) : std::move(layer);
+    ASSERT_TRUE(target);
+    if (reopen) {
+      EXPECT_TRUE(RawBytesOf(target.get(), before_ap).empty());
+    }
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(target.get()));
+    ASSERT_TRUE(ImportDict(target.get(), capture));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(target.get()));
+    EXPECT_EQ(L"Bea",
+              DictOf(target.get(), kMergedField)->GetUnicodeTextFor("V"));
+    EXPECT_EQ(before_ap, NormalAppearanceOf(target.get(), kMergedField));
+    EXPECT_EQ(before_bytes, RawBytesOf(target.get(), before_ap));
+  }
+}
+
+// A widget may name a stream the file holds, which another annotation names
+// too. A redraw never opens it for writing, so the layer holds no version of
+// it, and the capture taken before the write brings the widget back naming it.
+TEST_F(EPDFCaptureEmbedderTest, RedrawnFieldLeavesTheFilesAppearanceAlone) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  const std::string file_bytes = RawBytesOf(layer.get(), kFileSquareAp);
+  ASSERT_FALSE(file_bytes.empty());
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  WritableDict(layer.get(), kMergedField)
+      ->SetNewFor<CPDF_Dictionary>("AP")
+      ->SetNewFor<CPDF_Reference>(
+          "N", CPDFDocumentFromFPDFDocument(layer.get()), kFileSquareAp);
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  const std::vector<uint8_t> capture =
+      ExportDict(layer.get(), kMergedField, "AP MK");
+  ASSERT_FALSE(capture.empty());
+  ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Bea"));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  const uint32_t drawn = NormalAppearanceOf(layer.get(), kMergedField);
+  EXPECT_NE(0u, drawn);
+  EXPECT_NE(kFileSquareAp, drawn);
+  EXPECT_FALSE(LayerOf(layer.get())->FindLayerVersion(kFileSquareAp));
+  EXPECT_EQ(kFileSquareAp, NormalAppearanceOf(layer.get(), kFileSquare));
+  EXPECT_EQ(file_bytes, RawBytesOf(layer.get(), kFileSquareAp));
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  ASSERT_TRUE(ImportDict(layer.get(), capture));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  EXPECT_EQ(L"Ann", DictOf(layer.get(), kMergedField)->GetUnicodeTextFor("V"));
+  EXPECT_EQ(kFileSquareAp, NormalAppearanceOf(layer.get(), kMergedField));
+  EXPECT_EQ(file_bytes, RawBytesOf(layer.get(), kFileSquareAp));
+}
+
+// A rollover appearance that is the normal one follows a redraw to the new
+// stream, and comes back with it: the capture taken before the write puts
+// /AP back whole, naming under both keys the stream it named.
+TEST_F(EPDFCaptureEmbedderTest, RedrawnFieldComesBackWithItsSameAppearances) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  // The stream the field's /AP names under |key|, or 0.
+  auto named = [&layer](const char* key) -> uint32_t {
+    RetainPtr<const CPDF_Dictionary> dict = DictOf(layer.get(), kMergedField);
+    RetainPtr<const CPDF_Dictionary> ap =
+        dict ? dict->GetDictFor("AP") : nullptr;
+    RetainPtr<const CPDF_Object> entry = ap ? ap->GetObjectFor(key) : nullptr;
+    const CPDF_Reference* ref = ToReference(entry.Get());
+    return ref ? ref->GetRefObjNum() : 0;
+  };
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Bea"));
+  const uint32_t before_ap = named("N");
+  ASSERT_NE(0u, before_ap);
+  WritableDict(layer.get(), kMergedField)
+      ->GetMutableDictFor("AP")
+      ->SetNewFor<CPDF_Reference>(
+          "R", CPDFDocumentFromFPDFDocument(layer.get()), before_ap);
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  const std::string before_bytes = RawBytesOf(layer.get(), before_ap);
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  const std::vector<uint8_t> capture =
+      ExportDict(layer.get(), kMergedField, "AP MK");
+  ASSERT_FALSE(capture.empty());
+  ASSERT_TRUE(Fill(layer.get(), kMergedField, L"Cyrus"));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  const uint32_t after_ap = named("N");
+  ASSERT_NE(0u, after_ap);
+  EXPECT_NE(before_ap, after_ap);
+  EXPECT_EQ(after_ap, named("R"));
+  EXPECT_EQ(before_bytes, RawBytesOf(layer.get(), before_ap));
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(layer.get()));
+  ASSERT_TRUE(ImportDict(layer.get(), capture));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(layer.get()));
+  EXPECT_EQ(before_ap, named("N"));
+  EXPECT_EQ(before_ap, named("R"));
+  EXPECT_EQ(before_bytes, RawBytesOf(layer.get(), before_ap));
 }
 
 // A dictionary captured without deep keys holds no objects: what it refers
