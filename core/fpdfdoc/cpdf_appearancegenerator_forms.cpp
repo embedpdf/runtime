@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -563,25 +564,57 @@ RetainPtr<const CPDF_Stream> NormalStreamFor(const CPDF_Object* normal,
   return states ? states->GetStreamFor(state.AsStringView()) : nullptr;
 }
 
-// Makes |key| (/R or /D) of a widget's own /AP name |appearance|'s stream
-// where it named the stream |replaced|: the entry itself for a widget
-// without states, else the entry's state. Its states may be an indirect
-// object, which another widget may name too, so the widget gets a copy of
-// them first.
-void FollowReplacedStream(CPDF_Document* doc,
-                          CPDF_Dictionary* ap,
-                          const ByteString& key,
-                          const NormalAppearance& appearance,
-                          uint32_t replaced) {
+// A stream that a new normal appearance replaces: the state it was for (empty
+// for a widget without states), its number, and the number of the stream
+// that stands for it now.
+struct ReplacedStream {
+  ByteString state;
+  uint32_t replaced;
+  uint32_t objnum;
+};
+
+// The stream that stands for the one a reference under /R or /D names, or 0
+// when it names none that was replaced. Two states may have shared one
+// stream: a reference under the state |state| follows that state's.
+uint32_t StreamStandingFor(const CPDF_Object* named,
+                           const ByteString& state,
+                           const std::vector<ReplacedStream>& replaced) {
+  const CPDF_Reference* reference = named ? named->AsReference() : nullptr;
+  if (!reference) {
+    return 0;
+  }
+  uint32_t first = 0;
+  for (const ReplacedStream& stream : replaced) {
+    if (stream.replaced != reference->GetRefObjNum()) {
+      continue;
+    }
+    if (stream.state == state) {
+      return stream.objnum;
+    }
+    if (first == 0) {
+      first = stream.objnum;
+    }
+  }
+  return first;
+}
+
+// Makes every reference under |key| (/R or /D) of a widget's own /AP that
+// named a replaced stream name the one that stands for it: the entry itself,
+// or a state of it. Each of /N, /R and /D is one stream or a dictionary of
+// states, whatever the others are. A dictionary of states may be an indirect
+// object, which another widget may name too, so the widget gets a copy of it
+// first.
+void FollowReplacedStreams(CPDF_Document* doc,
+                           CPDF_Dictionary* ap,
+                           const ByteString& key,
+                           const std::vector<ReplacedStream>& replaced) {
   RetainPtr<const CPDF_Object> entry = ap->GetObjectFor(key.AsStringView());
   if (!entry) {
     return;
   }
-  if (appearance.state.IsEmpty()) {
-    const CPDF_Reference* named = entry->AsReference();
-    if (named && named->GetRefObjNum() == replaced) {
-      ap->SetNewFor<CPDF_Reference>(key, doc, appearance.objnum);
-    }
+  if (const uint32_t stream =
+          StreamStandingFor(entry.Get(), ByteString(), replaced)) {
+    ap->SetNewFor<CPDF_Reference>(key, doc, stream);
     return;
   }
   RetainPtr<const CPDF_Object> held =
@@ -591,28 +624,70 @@ void FollowReplacedStream(CPDF_Document* doc,
   if (!states) {
     return;
   }
-  RetainPtr<const CPDF_Object> member =
-      states->GetObjectFor(appearance.state.AsStringView());
-  const CPDF_Reference* named = member ? member->AsReference() : nullptr;
-  if (!named || named->GetRefObjNum() != replaced) {
+  std::map<ByteString, uint32_t> follows;
+  {
+    CPDF_DictionaryLocker locker(states);
+    for (const auto& [state, named] : locker) {
+      if (const uint32_t stream =
+              StreamStandingFor(named.Get(), state, replaced)) {
+        follows[state] = stream;
+      }
+    }
+  }
+  if (follows.empty()) {
     return;
   }
   if (entry->IsReference()) {
     ap->SetFor(key, states->CloneForHolder(doc));
   }
-  ap->GetMutableDictFor(key.AsStringView())
-      ->SetNewFor<CPDF_Reference>(appearance.state, doc, appearance.objnum);
+  RetainPtr<CPDF_Dictionary> own = ap->GetMutableDictFor(key.AsStringView());
+  for (const auto& [state, stream] : follows) {
+    own->SetNewFor<CPDF_Reference>(state, doc, stream);
+  }
+}
+
+// Gives the new stream |stream| what the stream it replaces says of any
+// drawing in it, as against what it drew: the layer it shows in (/OC), how
+// it is composited (/Group), and the colour spaces its device colours are
+// read in (the defaults under /Resources /ColorSpace). Nothing else is
+// taken: the rest of a stream's dictionary and resources is about the old
+// drawing, and would keep what that drawing named in the file.
+void CarryHowADrawingShows(CPDF_Document* doc,
+                           const CPDF_Stream* replaced,
+                           CPDF_Stream* stream) {
+  RetainPtr<const CPDF_Dictionary> from = replaced->GetDict();
+  RetainPtr<CPDF_Dictionary> to = stream->GetMutableDict();
+  for (const char* key : {"OC", "Group"}) {
+    if (RetainPtr<const CPDF_Object> said = from->GetObjectFor(key)) {
+      to->SetFor(key, said->CloneForHolder(doc));
+    }
+  }
+  RetainPtr<const CPDF_Dictionary> resources = from->GetDictFor("Resources");
+  RetainPtr<const CPDF_Dictionary> spaces =
+      resources ? resources->GetDictFor("ColorSpace") : nullptr;
+  if (!spaces) {
+    return;
+  }
+  for (const char* key : {"DefaultGray", "DefaultRGB", "DefaultCMYK"}) {
+    if (RetainPtr<const CPDF_Object> space = spaces->GetObjectFor(key)) {
+      to->GetOrCreateDictFor("Resources")
+          ->GetOrCreateDictFor("ColorSpace")
+          ->SetFor(key, space->CloneForHolder(doc));
+    }
+  }
 }
 
 // Names a widget's new normal appearance, in an /AP of its own
 // (OwnAppearanceDict()). The streams are new and the ones they replace are
 // read only, so what the old appearance said beyond its drawing is said
 // again here:
-//  - the layer it shows in: a new stream takes the /OC of the stream it
-//    replaces, the one of its state;
-//  - which other appearances are the same one: an /R or a /D that named the
-//    replaced stream, for the widget or for the state, names the new one. A
-//    rollover or pressed appearance made apart stays as it is.
+//  - how any drawing in it shows: a new stream takes the layer, the group
+//    and the default colour spaces of the stream it replaces, the one of its
+//    state (CarryHowADrawingShows());
+//  - which other appearances are the same one: a reference under /R or /D
+//    that named a replaced stream names the new one
+//    (FollowReplacedStreams()). A rollover or pressed appearance made apart
+//    stays as it is.
 void NameNormalAppearance(CPDF_Document* doc,
                           CPDF_Dictionary* annot_dict,
                           const std::vector<NormalAppearance>& appearances) {
@@ -621,26 +696,27 @@ void NameNormalAppearance(CPDF_Document* doc,
   RetainPtr<const CPDF_Object> old_normal =
       old_ap ? old_ap->GetDirectObjectFor("N") : nullptr;
 
-  RetainPtr<CPDF_Dictionary> ap = OwnAppearanceDict(doc, annot_dict);
+  std::vector<ReplacedStream> replaced;
   for (const NormalAppearance& appearance : appearances) {
-    RetainPtr<const CPDF_Stream> replaced =
+    RetainPtr<const CPDF_Stream> old_stream =
         NormalStreamFor(old_normal.Get(), appearance.state);
-    if (!replaced) {
+    RetainPtr<CPDF_Stream> stream =
+        old_stream ? ToStream(doc->GetMutableIndirectObject(appearance.objnum))
+                   : nullptr;
+    if (!stream) {
       continue;
     }
-    RetainPtr<const CPDF_Object> layer =
-        replaced->GetDict()->GetObjectFor("OC");
-    RetainPtr<CPDF_Stream> stream =
-        layer ? ToStream(doc->GetMutableIndirectObject(appearance.objnum))
-              : nullptr;
-    if (stream) {
-      stream->GetMutableDict()->SetFor("OC", layer->CloneForHolder(doc));
+    CarryHowADrawingShows(doc, old_stream.Get(), stream.Get());
+    if (old_stream->GetObjNum() != 0) {
+      replaced.push_back(
+          {appearance.state, old_stream->GetObjNum(), appearance.objnum});
     }
-    if (replaced->GetObjNum() != 0) {
-      for (const char* key : {"R", "D"}) {
-        FollowReplacedStream(doc, ap.Get(), key, appearance,
-                             replaced->GetObjNum());
-      }
+  }
+
+  RetainPtr<CPDF_Dictionary> ap = OwnAppearanceDict(doc, annot_dict);
+  if (!replaced.empty()) {
+    for (const char* key : {"R", "D"}) {
+      FollowReplacedStreams(doc, ap.Get(), key, replaced);
     }
   }
 
