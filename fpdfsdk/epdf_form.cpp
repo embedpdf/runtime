@@ -2507,8 +2507,9 @@ std::vector<RetainPtr<const CPDF_Dictionary>> FieldWidgetKids(
 // own direct array, to write. A list that is an object of its own, or a
 // parent's, stays as it is for whoever else names it: the field gets a copy.
 // The result has an entry for each of |widgets|: an entry the list lacks is
-// the on-state name of the widget at that place, which is that widget's
-// value without a list.
+// the on-state name of the widget at that place, the value Acrobat reads for
+// a widget the list has no entry for, so the value it shows stays the same.
+// (CPDF_FormControl::GetExportValue() reads "Yes" there.)
 RetainPtr<CPDF_Array> OwnToggleValuesList(
     CPDF_Dictionary* field,
     const CPDF_Array* list,
@@ -2693,6 +2694,9 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
              : nullptr;
   const WideString new_value =
       export_value ? WideStringFromFPDFWideString(export_value) : WideString();
+  if (export_value && new_value.IsEmpty()) {
+    return false;  // an empty entry reads back as another value ("Yes")
+  }
   if (export_value && !values_list &&
       new_value != PDF_DecodeText(state.unsigned_span())) {
     return false;

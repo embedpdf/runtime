@@ -666,9 +666,10 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
 // field's widgets, and its on-state name only a key, which widgets of one
 // value share to go on together. The field then gets a list of its own with
 // |export_value| at the new widget's place; a place the list lacked before
-// it gets that widget's on-state name, its value without a list. For a field
-// without a list, an |export_value| other than |on_state| fails. NULL for
-// other families.
+// it gets that widget's on-state name, the value Acrobat reads for a widget
+// the list has no entry for. For a field without a list, an |export_value|
+// other than |on_state| fails. An empty |export_value| fails: an empty entry
+// reads back as another value. NULL for other families.
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFForm_AttachWidget(FPDF_DOCUMENT document,
                       uint32_t field_objnum,

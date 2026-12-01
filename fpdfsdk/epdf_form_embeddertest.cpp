@@ -1749,6 +1749,12 @@ TEST_F(EPDFFormEmbedderTest, AWidgetJoiningAListedGroupGetsItsValue) {
   // No value: the on-state name is the value, as without a list.
   const uint32_t named = CreateWidgetAnnot(page, 100, 100, 120, 120);
   ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, named, "3", nullptr, 0));
+  // An empty value reads back as another one: refused, nothing written.
+  const uint32_t empty = CreateWidgetAnnot(page, 140, 100, 160, 120);
+  EXPECT_FALSE(EPDFForm_AttachWidget(document(), 4u, empty, "4",
+                                     GetFPDFWideString(L"").get(), 0));
+  EXPECT_FALSE(GetEffectiveIndirectDictionary(document(), empty)
+                   ->KeyExist(pdfium::form_fields::kParent));
 
   EXPECT_EQ((ToggleWidgetList{{L"pick-a", "0"},
                               {L"pick-b", "1"},
@@ -1789,9 +1795,12 @@ TEST_F(EPDFFormEmbedderTest, AListThatIsAnObjectStaysAsItIs) {
   UnloadPage(page);
 }
 
-// A list with fewer entries than the field has widgets: each place it lacks
-// before the new widget's gets that widget's on-state name, its value
-// without a list.
+// A list with fewer entries than the field has widgets. Acrobat reads a
+// widget the list has no entry for by its on-state name, where
+// CPDF_FormControl::GetExportValue() reads "Yes": each place the list lacks
+// before the new widget's gets that widget's on-state name, so the value
+// Acrobat shows stays the same, for the button that is on too, and after the
+// new widget leaves again.
 TEST_F(EPDFFormEmbedderTest, AShortListIsFilledBeforeTheNewPlace) {
   ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
   FPDF_PAGE page = LoadPage(0);
@@ -1804,6 +1813,13 @@ TEST_F(EPDFFormEmbedderTest, AShortListIsFilledBeforeTheNewPlace) {
     list->AppendNew<CPDF_String>("pick-a");
   }
   ASSERT_EQ(L"Yes", ToggleWidgets(document(), L"choice")[1].first);
+  const auto expect_second_on = [this] {
+    EXPECT_EQ("1",
+              GetEffectiveIndirectDictionary(document(), 4u)->GetNameFor("V"));
+    EXPECT_EQ("1",
+              GetEffectiveIndirectDictionary(document(), 6u)->GetNameFor("AS"));
+  };
+  expect_second_on();
 
   const uint32_t widget = CreateWidgetAnnot(page, 20, 100, 40, 120);
   ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, "2",
@@ -1812,6 +1828,14 @@ TEST_F(EPDFFormEmbedderTest, AShortListIsFilledBeforeTheNewPlace) {
             OwnValuesList(document(), 4u));
   EXPECT_EQ((ToggleWidgetList{{L"pick-a", "0"}, {L"1", "1"}, {L"pick-c", "2"}}),
             ToggleWidgets(document(), L"choice"));
+  expect_second_on();
+
+  ASSERT_TRUE(EPDFForm_DetachWidget(document(), 4u, widget));
+  EXPECT_EQ((std::vector<std::wstring>{L"pick-a", L"1"}),
+            OwnValuesList(document(), 4u));
+  EXPECT_EQ((ToggleWidgetList{{L"pick-a", "0"}, {L"1", "1"}}),
+            ToggleWidgets(document(), L"choice"));
+  expect_second_on();
   UnloadPage(page);
 }
 
