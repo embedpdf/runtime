@@ -1,0 +1,153 @@
+{{header}}
+{{object 1 0}} <<
+  /Type /Catalog
+  /Pages 2 0 R
+  /AcroForm <<
+    /Fields [4 0 R 8 0 R 11 0 R]
+    /DR << /Font << /Helv 15 0 R /ZaDb 16 0 R >> >>
+    /DA (/Helv 0 Tf 0 g)
+  >>
+>>
+endobj
+{{object 2 0}} <<
+  /Type /Pages
+  /Count 1
+  /Kids [3 0 R]
+>>
+endobj
+{{object 3 0}} <<
+  /Type /Page
+  /Parent 2 0 R
+  /MediaBox [0 0 300 300]
+  /Annots [5 0 R 6 0 R 9 0 R 10 0 R 11 0 R]
+>>
+endobj
+% A radio group as Acrobat writes one whose values are no names: the values
+% are a list in the field (/Opt), and each button's on-state name (/0, /1)
+% is its place (Ff = radio 32768 + no-toggle-to-off 16384).
+{{object 4 0}} <<
+  /FT /Btn
+  /T (choice)
+  /Ff 49152
+  /Opt [(pick-a) (pick-b)]
+  /V /1
+  /Kids [5 0 R 6 0 R]
+>>
+endobj
+{{object 5 0}} <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 4 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [20 250 40 270]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+{{object 6 0}} <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 4 0 R
+  /P 3 0 R
+  /F 4
+  /AS /1
+  /Rect [60 250 80 270]
+  /MK << /CA (l) >>
+  /AP << /N << /1 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+% The list of a radio group in unison, as an object of its own.
+{{object 7 0}} [(same) (same)]
+endobj
+% A radio group in unison (Ff = radio 32768 + no-toggle-to-off 16384 +
+% radios-in-unison 33554432): its two buttons have one value and share the
+% on-state /0, so they go on together.
+{{object 8 0}} <<
+  /FT /Btn
+  /T (unison)
+  /Ff 33603584
+  /Opt 7 0 R
+  /V /Off
+  /Kids [9 0 R 10 0 R]
+>>
+endobj
+{{object 9 0}} <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 8 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [20 200 40 220]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+{{object 10 0}} <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 8 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [60 200 80 220]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+% A checkbox merged with its widget, whose value is no Latin name
+% (Ja and a check mark, U+2713, in UTF-16BE), so Acrobat names it in a list.
+{{object 11 0}} <<
+  /Type /Annot
+  /Subtype /Widget
+  /FT /Btn
+  /T (agree)
+  /Opt [<FEFF004A006100202713>]
+  /V /Off
+  /AS /Off
+  /P 3 0 R
+  /F 4
+  /Rect [20 150 40 170]
+  /MK << /CA (4) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+{{object 13 0}} <<
+  /Type /XObject
+  /Subtype /Form
+  /BBox [0 0 20 20]
+  {{streamlen}}
+>>
+stream
+0 g 5 5 10 10 re f
+endstream
+endobj
+{{object 14 0}} <<
+  /Type /XObject
+  /Subtype /Form
+  /BBox [0 0 20 20]
+  {{streamlen}}
+>>
+stream
+q Q
+endstream
+endobj
+{{object 15 0}} <<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /Helvetica
+  /Encoding /WinAnsiEncoding
+>>
+endobj
+{{object 16 0}} <<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /ZapfDingbats
+>>
+endobj
+{{xref}}
+{{trailer}}
+{{startxref}}
+%%EOF

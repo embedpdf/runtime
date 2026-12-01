@@ -1535,6 +1535,39 @@ uint32_t CreateWidgetAnnot(FPDF_PAGE page,
   return EPDFAnnot_GetObjectNumber(annot.get());
 }
 
+// The entries of a toggle field's own values list (/Opt), as text.
+std::vector<std::wstring> OwnValuesList(FPDF_DOCUMENT document,
+                                        uint32_t field_objnum) {
+  std::vector<std::wstring> entries;
+  RetainPtr<const CPDF_Dictionary> field =
+      GetEffectiveIndirectDictionary(document, field_objnum);
+  RetainPtr<const CPDF_Array> list =
+      field ? field->GetArrayFor("Opt") : nullptr;
+  for (size_t i = 0; list && i < list->size(); ++i) {
+    const WideString entry = list->GetUnicodeTextAt(i);
+    entries.emplace_back(entry.c_str(), entry.GetLength());
+  }
+  return entries;
+}
+
+// Each widget's export value and on-state name of the field named |name|.
+std::vector<std::pair<std::wstring, std::string>> ToggleWidgets(
+    FPDF_DOCUMENT document,
+    const wchar_t* name) {
+  std::vector<std::pair<std::wstring, std::string>> widgets;
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document);
+  const int index = model ? FieldIndexByName(model, name) : -1;
+  for (int i = 0; index >= 0 && i < EPDFForm_CountFieldWidgets(model, index);
+       ++i) {
+    widgets.emplace_back(GetWidgetExportValue(model, index, i),
+                         GetWidgetOnState(model, index, i));
+  }
+  if (model) {
+    EPDFForm_CloseModel(model);
+  }
+  return widgets;
+}
+
 }  // namespace
 
 TEST_F(EPDFFormEmbedderTest, CreateUnplacedFieldBootstrapsAcroForm) {
@@ -1589,7 +1622,8 @@ TEST_F(EPDFFormEmbedderTest, AFieldWithoutWidgetsGetsNoDrawing) {
 
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 180, 240);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
   ASSERT_TRUE(embedpdf_test::FillTextField(document(), field, L"Placed"));
   field_dict = GetEffectiveIndirectDictionary(document(), field);
   ASSERT_TRUE(field_dict);
@@ -1612,12 +1646,15 @@ TEST_F(EPDFFormEmbedderTest, AttachWidgetsFormsARadioGroup) {
   ASSERT_GT(w1, 0u);
   ASSERT_GT(w2, 0u);
 
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, w1, "male", 0));
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, w2, "female", 0));
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, w1, "male", nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, w2, "female", nullptr, 0));
   // Re-attaching an already attached widget fails.
-  EXPECT_FALSE(EPDFForm_AttachWidget(document(), field, w1, "male", 0));
+  EXPECT_FALSE(
+      EPDFForm_AttachWidget(document(), field, w1, "male", nullptr, 0));
   // Toggles demand a usable on-state name.
-  EXPECT_FALSE(EPDFForm_AttachWidget(document(), field, w1, nullptr, 0));
+  EXPECT_FALSE(
+      EPDFForm_AttachWidget(document(), field, w1, nullptr, nullptr, 0));
 
   EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
   ASSERT_TRUE(model);
@@ -1642,6 +1679,273 @@ TEST_F(EPDFFormEmbedderTest, AttachWidgetsFormsARadioGroup) {
   UnloadPage(page);
 }
 
+using ToggleWidgetList = std::vector<std::pair<std::wstring, std::string>>;
+
+// The model says which checkbox or radio group names its values in a list
+// (/Opt), also when the list repeats the on-state names, so its values read
+// the same either way; a choice field's options are no such list.
+TEST_F(EPDFFormEmbedderTest, ModelTellsAGroupWhoseValuesAListNames) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  {
+    RetainPtr<CPDF_Dictionary> field =
+        GetMutableIndirectDictionary(document(), 4u);
+    ASSERT_TRUE(field);
+    auto list = field->SetNewFor<CPDF_Array>("Opt");
+    list->AppendNew<CPDF_String>("0");
+    list->AppendNew<CPDF_String>("1");
+  }
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  for (const wchar_t* name : {L"choice", L"unison", L"agree"}) {
+    SCOPED_TRACE(testing::Message() << name);
+    const int index = FieldIndexByName(model, name);
+    ASSERT_GE(index, 0);
+    EXPECT_TRUE(EPDFForm_HasFieldValuesList(model, index));
+  }
+  const int choice = FieldIndexByName(model, L"choice");
+  EXPECT_EQ(L"0", GetWidgetExportValue(model, choice, 0));
+  EXPECT_EQ("0", GetWidgetOnState(model, choice, 0));
+  EXPECT_FALSE(EPDFForm_HasFieldValuesList(model, -1));
+  EPDFForm_CloseModel(model);
+  CloseDocument();
+
+  ASSERT_TRUE(OpenDocument("toggle_fields.pdf"));
+  model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  EXPECT_FALSE(EPDFForm_HasFieldValuesList(
+      model, FieldIndexByName(model, L"ntto_radio")));
+  EXPECT_TRUE(EPDFForm_HasFieldValuesList(
+      model, FieldIndexByName(model, L"opt_check")));
+  EPDFForm_CloseModel(model);
+  CloseDocument();
+
+  ASSERT_TRUE(OpenDocument("combobox_form.pdf"));
+  model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  ASSERT_GT(EPDFForm_CountFields(model), 0);
+  for (int i = 0; i < EPDFForm_CountFields(model); ++i) {
+    EXPECT_FALSE(EPDFForm_HasFieldValuesList(model, i));
+  }
+  EPDFForm_CloseModel(model);
+}
+
+// A radio group whose values a list in the field names (/Opt, as Acrobat
+// writes repeated or non-Latin values): a new button's value is the list's
+// entry at its place, so attaching writes it there. The on-state name is the
+// caller's key: a button that repeats one shares its name.
+TEST_F(EPDFFormEmbedderTest, AWidgetJoiningAListedGroupGetsItsValue) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  ASSERT_EQ((ToggleWidgetList{{L"pick-a", "0"}, {L"pick-b", "1"}}),
+            ToggleWidgets(document(), L"choice"));
+
+  const uint32_t repeat = CreateWidgetAnnot(page, 20, 100, 40, 120);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, repeat, "0",
+                                    GetFPDFWideString(L"pick-a").get(), 0));
+  const uint32_t added = CreateWidgetAnnot(page, 60, 100, 80, 120);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, added, "2",
+                                    GetFPDFWideString(L"pick-c").get(), 0));
+  // No value: the on-state name is the value, as without a list.
+  const uint32_t named = CreateWidgetAnnot(page, 100, 100, 120, 120);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, named, "3", nullptr, 0));
+
+  EXPECT_EQ((ToggleWidgetList{{L"pick-a", "0"},
+                              {L"pick-b", "1"},
+                              {L"pick-a", "0"},
+                              {L"pick-c", "2"},
+                              {L"3", "3"}}),
+            ToggleWidgets(document(), L"choice"));
+  EXPECT_EQ((std::vector<std::wstring>{L"pick-a", L"pick-b", L"pick-a",
+                                       L"pick-c", L"3"}),
+            OwnValuesList(document(), 4u));
+  UnloadPage(page);
+}
+
+// A list that is an object of its own may be named by more than the field:
+// it stays as it is, and the field gets a list of its own.
+TEST_F(EPDFFormEmbedderTest, AListThatIsAnObjectStaysAsItIs) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+
+  const uint32_t widget = CreateWidgetAnnot(page, 100, 200, 120, 220);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 8u, widget, "0",
+                                    GetFPDFWideString(L"same").get(), 0));
+
+  EXPECT_EQ((ToggleWidgetList{{L"same", "0"}, {L"same", "0"}, {L"same", "0"}}),
+            ToggleWidgets(document(), L"unison"));
+  RetainPtr<const CPDF_Dictionary> field =
+      GetEffectiveIndirectDictionary(document(), 8u);
+  ASSERT_TRUE(field);
+  RetainPtr<const CPDF_Object> list = field->GetObjectFor("Opt");
+  ASSERT_TRUE(list);
+  ASSERT_TRUE(list->IsArray());  // direct, the field's own
+  EXPECT_EQ(3u, list->AsArray()->size());
+  RetainPtr<const CPDF_Array> shared = ToArray(
+      CPDFDocumentFromFPDFDocument(document())->GetOrParseIndirectObject(7u));
+  ASSERT_TRUE(shared);
+  EXPECT_EQ(2u, shared->size());
+  UnloadPage(page);
+}
+
+// A list with fewer entries than the field has widgets: each place it lacks
+// before the new widget's gets that widget's on-state name, its value
+// without a list.
+TEST_F(EPDFFormEmbedderTest, AShortListIsFilledBeforeTheNewPlace) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  {
+    RetainPtr<CPDF_Dictionary> field =
+        GetMutableIndirectDictionary(document(), 4u);
+    ASSERT_TRUE(field);
+    auto list = field->SetNewFor<CPDF_Array>("Opt");
+    list->AppendNew<CPDF_String>("pick-a");
+  }
+  ASSERT_EQ(L"Yes", ToggleWidgets(document(), L"choice")[1].first);
+
+  const uint32_t widget = CreateWidgetAnnot(page, 20, 100, 40, 120);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, "2",
+                                    GetFPDFWideString(L"pick-c").get(), 0));
+  EXPECT_EQ((std::vector<std::wstring>{L"pick-a", L"1", L"pick-c"}),
+            OwnValuesList(document(), 4u));
+  EXPECT_EQ((ToggleWidgetList{{L"pick-a", "0"}, {L"1", "1"}, {L"pick-c", "2"}}),
+            ToggleWidgets(document(), L"choice"));
+  UnloadPage(page);
+}
+
+// Without a list a widget's value is its on-state name: a value that differs
+// can't be kept, and the call writes nothing. Only a toggle takes a value.
+TEST_F(EPDFFormEmbedderTest, AFieldWithoutAListTakesNoOtherValue) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t radio = EPDFForm_CreateField(
+      document(), 3 /* radio */, GetFPDFWideString(L"gender").get(), 0);
+  ASSERT_GT(radio, 0u);
+  const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 40, 220);
+  ASSERT_GT(widget, 0u);
+
+  EXPECT_FALSE(EPDFForm_AttachWidget(document(), radio, widget, "male",
+                                     GetFPDFWideString(L"female").get(), 0));
+  RetainPtr<const CPDF_Dictionary> field_dict =
+      GetEffectiveIndirectDictionary(document(), radio);
+  ASSERT_TRUE(field_dict);
+  EXPECT_FALSE(field_dict->KeyExist("Kids"));
+  EXPECT_FALSE(GetEffectiveIndirectDictionary(document(), widget)
+                   ->KeyExist(pdfium::form_fields::kParent));
+
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), radio, widget, "male",
+                                    GetFPDFWideString(L"male").get(), 0));
+  field_dict = GetEffectiveIndirectDictionary(document(), radio);
+  EXPECT_FALSE(field_dict->KeyExist("Opt"));
+  EXPECT_EQ((ToggleWidgetList{{L"male", "male"}}),
+            ToggleWidgets(document(), L"gender"));
+
+  const uint32_t text = EPDFForm_CreateField(
+      document(), 4 /* text */, GetFPDFWideString(L"name").get(), 0);
+  const uint32_t box = CreateWidgetAnnot(page, 20, 100, 180, 140);
+  EXPECT_FALSE(EPDFForm_AttachWidget(document(), text, box, nullptr,
+                                     GetFPDFWideString(L"x").get(), 0));
+  UnloadPage(page);
+}
+
+// A checkbox merged with its widget splits when a second widget joins it;
+// the widget it was keeps the first entry of the list, and the new one
+// shares its on-state name and its value.
+TEST_F(EPDFFormEmbedderTest, AListedMergedCheckboxSplitsAndKeepsItsValue) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const std::wstring agree = L"Ja \x2713";
+  ASSERT_EQ((ToggleWidgetList{{agree, "0"}}),
+            ToggleWidgets(document(), L"agree"));
+
+  const uint32_t widget = CreateWidgetAnnot(page, 60, 150, 80, 170);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 11u, widget, "0",
+                                    GetFPDFWideString(agree).get(), 0));
+  RetainPtr<const CPDF_Dictionary> field =
+      GetEffectiveIndirectDictionary(document(), 11u);
+  ASSERT_TRUE(field);
+  RetainPtr<const CPDF_Array> kids = field->GetArrayFor("Kids");
+  ASSERT_TRUE(kids);
+  EXPECT_EQ(2u, kids->size());
+  EXPECT_EQ(widget, kids->GetObjectAt(1)->AsReference()->GetRefObjNum());
+  EXPECT_EQ((ToggleWidgetList{{agree, "0"}, {agree, "0"}}),
+            ToggleWidgets(document(), L"agree"));
+  EXPECT_EQ((std::vector<std::wstring>{agree, agree}),
+            OwnValuesList(document(), 11u));
+  UnloadPage(page);
+}
+
+// A widget leaving a listed field takes its entry with it: the widgets after
+// it keep their values.
+TEST_F(EPDFFormEmbedderTest, ADetachedWidgetTakesItsListEntry) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t widget = CreateWidgetAnnot(page, 20, 100, 40, 120);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, "2",
+                                    GetFPDFWideString(L"pick-c").get(), 0));
+
+  ASSERT_TRUE(EPDFForm_DetachWidget(document(), 4u, 5u));
+  EXPECT_EQ((std::vector<std::wstring>{L"pick-b", L"pick-c"}),
+            OwnValuesList(document(), 4u));
+  EXPECT_EQ((ToggleWidgetList{{L"pick-b", "1"}, {L"pick-c", "2"}}),
+            ToggleWidgets(document(), L"choice"));
+
+  // A list that is an object of its own stays as it is.
+  ASSERT_TRUE(EPDFForm_DetachWidget(document(), 8u, 9u));
+  EXPECT_EQ((std::vector<std::wstring>{L"same"}),
+            OwnValuesList(document(), 8u));
+  RetainPtr<const CPDF_Array> shared = ToArray(
+      CPDFDocumentFromFPDFDocument(document())->GetOrParseIndirectObject(7u));
+  ASSERT_TRUE(shared);
+  EXPECT_EQ(2u, shared->size());
+  UnloadPage(page);
+}
+
+// In the saved file, PDFium's own form filler switches a new button of a
+// radio group in unison with the buttons of its value, as it reads the value
+// from the list: a press on the new one turns all three on.
+TEST_F(EPDFFormEmbedderTest, AFormFillerSwitchesANewListedButtonInUnison) {
+  ASSERT_TRUE(OpenDocument("toggle_values_list.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t widget = CreateWidgetAnnot(page, 100, 200, 120, 220);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 8u, widget, "0",
+                                    GetFPDFWideString(L"same").get(), 0));
+  UnloadPage(page);
+  ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, FPDF_NO_INCREMENTAL));
+  const std::string bytes = GetString();
+
+  ScopedFPDFDocument saved(
+      FPDF_LoadMemDocument(bytes.data(), bytes.size(), nullptr));
+  ASSERT_TRUE(saved);
+  FPDF_FORMHANDLE form = SetupFormFillEnvironment(
+      saved.get(), JavaScriptOption::kDisableJavaScript);
+  ASSERT_TRUE(form);
+  {
+    ScopedFPDFPage saved_page(FPDF_LoadPage(saved.get(), 0));
+    ASSERT_TRUE(saved_page);
+    FORM_OnAfterLoadPage(saved_page.get(), form);
+    FORM_OnMouseMove(form, saved_page.get(), 0, 110, 210);
+    FORM_OnLButtonDown(form, saved_page.get(), 0, 110, 210);
+    FORM_OnLButtonUp(form, saved_page.get(), 0, 110, 210);
+    FORM_OnBeforeClosePage(saved_page.get(), form);
+  }
+  CPDF_Document* saved_doc = CPDFDocumentFromFPDFDocument(saved.get());
+  for (uint32_t button : {9u, 10u, widget}) {
+    SCOPED_TRACE(button);
+    RetainPtr<const CPDF_Dictionary> dict =
+        ToDictionary(saved_doc->GetOrParseIndirectObject(button));
+    ASSERT_TRUE(dict);
+    EXPECT_EQ("0", dict->GetNameFor("AS"));
+  }
+  FPDFDOC_ExitFormFillEnvironment(form);
+}
+
 TEST_F(EPDFFormEmbedderTest, AttachToSignatureFieldDrawsItsBox) {
   ASSERT_TRUE(OpenDocument("hello_world.pdf"));
   FPDF_PAGE page = LoadPage(0);
@@ -1659,7 +1963,8 @@ TEST_F(EPDFFormEmbedderTest, AttachToSignatureFieldDrawsItsBox) {
     ASSERT_TRUE(EPDFAnnot_SetMKColor(annot.get(), EPDF_MK_COLOR_BG, 255, 0, 0));
     ASSERT_TRUE(EPDFAnnot_SetMKColor(annot.get(), EPDF_MK_COLOR_BC, 0, 0, 255));
   }
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
 
   // The box: the background filled, the border stroked inside it.
   const std::wstring box = GetEffectiveWidgetAppearance(document(), widget);
@@ -1681,7 +1986,8 @@ TEST_F(EPDFFormEmbedderTest, SignatureFieldBoxRedrawsInItsNewStyle) {
   ASSERT_GT(field, 0u);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 180, 240);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
   // No colours: an empty box.
   EXPECT_EQ(std::wstring::npos,
             GetEffectiveWidgetAppearance(document(), widget).find(L"rg"));
@@ -1733,7 +2039,8 @@ TEST_F(EPDFFormEmbedderTest, AttachToLegacyMergedFieldKeepsFieldId) {
   // maxlen_text (object 4) is a merged field/widget.
   const uint32_t widget = CreateWidgetAnnot(page, 20, 20, 280, 36);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), 4u, widget, nullptr, nullptr, 0));
 
   EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
   ASSERT_TRUE(model);
@@ -1765,7 +2072,8 @@ TEST_F(EPDFFormEmbedderTest, DetachWidgetKeepsFieldVisible) {
   const uint32_t field =
       EPDFForm_CreateField(document(), 4, GetFPDFWideString(L"note").get(), 0);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 200, 220);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
   ASSERT_TRUE(EPDFForm_DetachWidget(document(), field, widget));
   // Detaching twice fails (no longer attached).
   EXPECT_FALSE(EPDFForm_DetachWidget(document(), field, widget));
@@ -1789,7 +2097,8 @@ TEST_F(EPDFFormEmbedderTest, DeleteFieldDetachesAndPrunesAncestors) {
   const uint32_t field = EPDFForm_CreateField(
       document(), 4, GetFPDFWideString(L"billing.name").get(), 0);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 200, 220);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
 
   uint32_t detached[4] = {};
   unsigned long detached_count = 0;
@@ -1958,7 +2267,8 @@ TEST_F(EPDFFormEmbedderTest, AuthoringOnLayerIsDurable) {
   ASSERT_TRUE(page);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 200, 220);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(doc.layer, field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(doc.layer, field, widget, nullptr, nullptr, 0));
   FPDF_ClosePage(page);
 
   // Duplicate create fails without growing the delta.
@@ -2360,7 +2670,8 @@ TEST_F(EPDFFormEmbedderTest, SplitKeepsEachPlanesActions) {
   ASSERT_TRUE(page);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 100, 280, 130);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), 4u, widget, nullptr, nullptr, 0));
   UnloadPage(page);
 
   EXPECT_EQ(L"formatted = 1;",
@@ -2425,7 +2736,8 @@ TEST_F(EPDFFormEmbedderTest, NewFieldAppearanceIsAFormXObject) {
   ASSERT_GT(field, 0u);
   const uint32_t widget = CreateWidgetAnnot(page, 20, 200, 180, 230);
   ASSERT_GT(widget, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
   ASSERT_TRUE(SetOneValue(document(), field, L"Hello"));
   unsigned long changed_count = 0;
   ASSERT_TRUE(EPDFForm_RedrawFieldWidgets(document(), field, nullptr, 0,
@@ -2494,7 +2806,8 @@ TEST_F(EPDFFormEmbedderTest, RedrawIsANewStreamEveryTime) {
         CreateWidgetAnnot(page, 20, bottom, 180, bottom + 30);
     ASSERT_GT(widget, 0u);
     bottom += 40;
-    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+    ASSERT_TRUE(
+        EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
     if (family != EPDF_FORMFIELD_FAMILY_TEXT) {
       ASSERT_TRUE(
           EPDFForm_SetFieldOptions(document(), field, options, options, 2));
@@ -2539,7 +2852,8 @@ TEST_F(EPDFFormEmbedderTest, RedrawLeavesASharedAppearanceAlone) {
                               CreateWidgetAnnot(page, 20, 240, 180, 270)};
   for (uint32_t widget : widgets) {
     ASSERT_GT(widget, 0u);
-    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+    ASSERT_TRUE(
+        EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
   }
 
   // One stream, and one /AP naming it that both widgets name.
@@ -2619,7 +2933,8 @@ TEST_F(EPDFFormEmbedderTest, PushButtonIsAuthorableAndShowsItsCaption) {
     EXPECT_FALSE(EPDFAnnot_SetMKTextPosition(annot.get(), 7));
     ASSERT_TRUE(EPDFAnnot_SetMKTextPosition(annot.get(), 0));
   }
-  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, nullptr, 0));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, widget, nullptr, nullptr, 0));
 
   EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
   ASSERT_TRUE(model);

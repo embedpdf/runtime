@@ -299,6 +299,15 @@ EPDFForm_IsFieldOptionSelected(EPDF_FORM_MODEL model,
                                int option_index);
 
 // Experimental EmbedPDF Extension API.
+// Return whether a checkbox or radio group names its widgets' values in a
+// list (/Opt, its own or a parent's), as Acrobat does for values that repeat
+// or aren't plain names: each widget's value is then the list's entry at its
+// place among the field's widgets (EPDFForm_GetFieldWidgetExportValue()), and
+// its on-state name only a key. False for other families.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+EPDFForm_HasFieldValuesList(EPDF_FORM_MODEL model, int field_index);
+
+// Experimental EmbedPDF Extension API.
 // Return the number of widget annotations bound to the field. A merged
 // field/widget dictionary counts as one widget whose object number equals
 // the field's. Zero widgets means the field is unplaced.
@@ -649,18 +658,32 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
 // the object number that new kid gets, or 0 for the next free one; it is used
 // only when the field is merged. A number other than 0 needs a layer
 // transaction and must be free (EPDFLayer_RaiseLastObjectNumber()).
+//
+// |export_value| is a checkbox's or radio button's value, or NULL for its
+// on-state name. A toggle field may name its widgets' values in a list
+// (/Opt, its own or a parent's), as Acrobat does for repeated or non-Latin
+// values: a widget's value is then the list's entry at its place among the
+// field's widgets, and its on-state name only a key, which widgets of one
+// value share to go on together. The field then gets a list of its own with
+// |export_value| at the new widget's place; a place the list lacked before
+// it gets that widget's on-state name, its value without a list. For a field
+// without a list, an |export_value| other than |on_state| fails. NULL for
+// other families.
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFForm_AttachWidget(FPDF_DOCUMENT document,
                       uint32_t field_objnum,
                       uint32_t widget_objnum,
                       FPDF_BYTESTRING on_state,
+                      FPDF_WIDESTRING export_value,
                       uint32_t split_objnum);
 
 // Experimental EmbedPDF Extension API.
 // Detach a widget from its field. The widget keeps its page placement and
 // last appearance but becomes an ordinary inert annotation (deletable via
 // the annotation APIs). The field survives, "unplaced" when this was its
-// last widget.
+// last widget. A checkbox's or radio group's values list (/Opt, see
+// EPDFForm_AttachWidget()) loses the widget's entry, so the widgets after it
+// keep their values; the field then has a list of its own.
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFForm_DetachWidget(FPDF_DOCUMENT document,
                       uint32_t field_objnum,

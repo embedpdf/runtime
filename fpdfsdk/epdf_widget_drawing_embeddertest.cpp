@@ -747,7 +747,8 @@ class EPDFWidgetDrawingEmbedderTest : public EmbedderTest {
       }
       number = EPDFAnnot_GetObjectNumber(widget.get());
     }
-    EXPECT_TRUE(EPDFForm_AttachWidget(document, field, number, on_state, 0));
+    EXPECT_TRUE(
+        EPDFForm_AttachWidget(document, field, number, on_state, nullptr, 0));
     return ScopedFPDFAnnotation(EPDFPage_GetAnnotByObjectNumber(page, number));
   }
 

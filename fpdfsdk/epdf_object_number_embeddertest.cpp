@@ -540,7 +540,7 @@ TEST_F(EPDFObjectNumberEmbedderTest, FieldAndWidgetTakeTheChosenNumbers) {
   EXPECT_EQ(10u, CreateTextField(doc.get(), L"billing.name", 10));
   EXPECT_EQ(kRaised + 1, ReferenceIn(doc.get(), 10, "Parent"));
   // The field isn't merged: the split number goes unused and stays free.
-  ASSERT_TRUE(EPDFForm_AttachWidget(doc.get(), 10, 11, nullptr, 12));
+  ASSERT_TRUE(EPDFForm_AttachWidget(doc.get(), 10, 11, nullptr, nullptr, 12));
   EXPECT_EQ(12u, CreateAnnot(doc.get(), 0, 12));
   ASSERT_TRUE(EPDFLayer_CommitTransaction(doc.get()));
 
@@ -556,13 +556,15 @@ TEST_F(EPDFObjectNumberEmbedderTest, MergedFieldSplitsToTheChosenNumber) {
   ASSERT_TRUE(doc);
   ASSERT_TRUE(EPDFLayer_BeginTransaction(doc.get()));
   ASSERT_TRUE(CreateWidget(doc.get(), 0, 11));
+  EXPECT_FALSE(EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr,
+                                     nullptr, kSecondPage));
   EXPECT_FALSE(
-      EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr, kSecondPage));
-  EXPECT_FALSE(EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr, 11));
+      EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr, nullptr, 11));
   EXPECT_THAT(Annots(doc.get(), 0), ElementsAre(kMergedField, 11u));
   EXPECT_THAT(WidgetsOf(doc.get(), kMergedField), ElementsAre(kMergedField));
 
-  ASSERT_TRUE(EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr, 12));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(doc.get(), kMergedField, 11, nullptr, nullptr, 12));
   ASSERT_TRUE(EPDFLayer_CommitTransaction(doc.get()));
   EXPECT_THAT(WidgetsOf(doc.get(), kMergedField), ElementsAre(12u, 11u));
   EXPECT_THAT(Annots(doc.get(), 0), UnorderedElementsAre(11u, 12u));

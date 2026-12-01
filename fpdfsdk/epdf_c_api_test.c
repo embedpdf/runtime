@@ -402,6 +402,7 @@ int CheckEmbedPDFCApi(void) {
   CHK(EPDFForm_GetFormKind);
   CHK(EPDFForm_GetNeedAppearances);
   CHK(EPDFForm_HasFieldEmbedMetadata);
+  CHK(EPDFForm_HasFieldValuesList);
   CHK(EPDFForm_IsFieldOptionSelected);
   CHK(EPDFForm_IsFieldWidgetChecked);
   CHK(EPDFForm_LoadModel);
