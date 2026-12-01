@@ -316,8 +316,9 @@ class EPDFFontEmbedderTest : public EmbedderTest {
     const uint32_t field = EPDFForm_CreateField(
         document, 4 /* EPDF_FORMFIELD_FAMILY_TEXT */, field_name.get(), 0);
     EXPECT_GT(field, 0u);
-    EXPECT_TRUE(EPDFForm_AttachWidget(
-        document, field, EPDFAnnot_GetObjectNumber(annot), nullptr, 0));
+    EXPECT_TRUE(EPDFForm_AttachWidget(document, field,
+                                      EPDFAnnot_GetObjectNumber(annot), nullptr,
+                                      nullptr, 0));
     EXPECT_TRUE(embedpdf_test::FillTextField(document, field, value));
     EXPECT_TRUE(EPDFAnnot_GenerateFormFieldAP(annot));
     return field;
@@ -1790,8 +1791,9 @@ TEST_F(EPDFFontEmbedderTest, PasswordFieldWritesOnlyStars) {
   const uint32_t field = EPDFForm_CreateField(
       document(), 4 /* EPDF_FORMFIELD_FAMILY_TEXT */, name.get(), 0);
   ASSERT_GT(field, 0u);
-  ASSERT_TRUE(EPDFForm_AttachWidget(
-      document(), field, EPDFAnnot_GetObjectNumber(annot.get()), nullptr, 0));
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
+                                    EPDFAnnot_GetObjectNumber(annot.get()),
+                                    nullptr, nullptr, 0));
   ASSERT_TRUE(EPDFForm_SetFieldFlags(document(), field, 1u << 13, 0));
   ASSERT_TRUE(embedpdf_test::FillTextField(document(), field, L"hunter2"));
   ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(annot.get()));

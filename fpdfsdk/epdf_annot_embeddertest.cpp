@@ -2594,8 +2594,9 @@ TEST_F(EPDFAnnotEmbedderTest, WidgetRegisteredFontInstallsRealDrEntry) {
     const uint32_t field = EPDFForm_CreateField(
         document(), 4 /* EPDF_FORMFIELD_FAMILY_TEXT */, field_name.get(), 0);
     ASSERT_GT(field, 0u);
-    ASSERT_TRUE(EPDFForm_AttachWidget(
-        document(), field, EPDFAnnot_GetObjectNumber(annot.get()), nullptr, 0));
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
+                                      EPDFAnnot_GetObjectNumber(annot.get()),
+                                      nullptr, nullptr, 0));
     ASSERT_TRUE(embedpdf_test::FillTextField(document(), field, L"hello"));
     ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(annot.get()));
 
@@ -3644,7 +3645,7 @@ TEST_F(EPDFAnnotEmbedderTest, FontEmbeddingPolicyGovernsRegisteredResources) {
     ASSERT_GT(field, 0u);
     ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
                                       EPDFAnnot_GetObjectNumber(widget.get()),
-                                      nullptr, 0));
+                                      nullptr, nullptr, 0));
     ASSERT_TRUE(embedpdf_test::FillTextField(document(), field, L"hello"));
     ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(widget.get()));
     EXPECT_TRUE(AppearanceFontHasEmbeddedSubset(
@@ -5632,8 +5633,9 @@ TEST_F(EPDFAnnotEmbedderTest, TextFieldKoreanUsesRegisteredDroidFallbackFont) {
     const uint32_t field = EPDFForm_CreateField(
         document(), 4 /* EPDF_FORMFIELD_FAMILY_TEXT */, field_name.get(), 0);
     ASSERT_GT(field, 0u);
-    ASSERT_TRUE(EPDFForm_AttachWidget(
-        document(), field, EPDFAnnot_GetObjectNumber(annot.get()), nullptr, 0));
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
+                                      EPDFAnnot_GetObjectNumber(annot.get()),
+                                      nullptr, nullptr, 0));
 
     ASSERT_TRUE(
         embedpdf_test::FillTextField(document(), field, L"\xD55C\xAE00"));
@@ -5670,8 +5672,9 @@ TEST_F(EPDFAnnotEmbedderTest, ComboBoxKoreanUsesRegisteredDroidFallbackFont) {
         EPDFForm_CreateField(document(), 5 /* EPDF_FORMFIELD_FAMILY_COMBOBOX */,
                              field_name.get(), 0);
     ASSERT_GT(field, 0u);
-    ASSERT_TRUE(EPDFForm_AttachWidget(
-        document(), field, EPDFAnnot_GetObjectNumber(annot.get()), nullptr, 0));
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
+                                      EPDFAnnot_GetObjectNumber(annot.get()),
+                                      nullptr, nullptr, 0));
 
     ScopedFPDFWideString latin_option = GetFPDFWideString(L"Latin");
     ScopedFPDFWideString korean_option = GetFPDFWideString(L"\xD55C\xAE00");
@@ -5710,8 +5713,9 @@ TEST_F(EPDFAnnotEmbedderTest, ListBoxKoreanUsesRegisteredDroidFallbackFont) {
     const uint32_t field = EPDFForm_CreateField(
         document(), 6 /* EPDF_FORMFIELD_FAMILY_LISTBOX */, field_name.get(), 0);
     ASSERT_GT(field, 0u);
-    ASSERT_TRUE(EPDFForm_AttachWidget(
-        document(), field, EPDFAnnot_GetObjectNumber(annot.get()), nullptr, 0));
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field,
+                                      EPDFAnnot_GetObjectNumber(annot.get()),
+                                      nullptr, nullptr, 0));
 
     ScopedFPDFWideString latin_option = GetFPDFWideString(L"Latin");
     ScopedFPDFWideString korean_option = GetFPDFWideString(L"\xD55C\xAE00");

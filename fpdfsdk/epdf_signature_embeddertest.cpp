@@ -658,7 +658,7 @@ uint32_t CreateSignatureField(FPDF_DOCUMENT doc, FPDF_PAGE page, const wchar_t* 
     ADD_FAILURE() << "widget has no object number";
     return 0;
   }
-  if (!EPDFForm_AttachWidget(doc, field, widget_objnum, nullptr, 0)) {
+  if (!EPDFForm_AttachWidget(doc, field, widget_objnum, nullptr, nullptr, 0)) {
     ADD_FAILURE() << "EPDFForm_AttachWidget failed for widget " << widget_objnum;
     return 0;
   }
@@ -936,7 +936,8 @@ TEST_F(EPDFSignatureEmbedderTest,
     EXPECT_TRUE(EPDFAnnot_SetRect(widget.get(), &rect));
     const unsigned int number = EPDFAnnot_GetObjectNumber(widget.get());
     widget.reset();
-    EXPECT_TRUE(EPDFForm_AttachWidget(document(), field, number, nullptr, 0));
+    EXPECT_TRUE(
+        EPDFForm_AttachWidget(document(), field, number, nullptr, nullptr, 0));
     return number;
   };
   const unsigned int first_button = new_button(L"initials", 50);

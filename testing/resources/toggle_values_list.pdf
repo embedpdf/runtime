@@ -1,0 +1,176 @@
+%PDF-1.7
+% ò¤ô
+1 0 obj <<
+  /Type /Catalog
+  /Pages 2 0 R
+  /AcroForm <<
+    /Fields [4 0 R 8 0 R 11 0 R]
+    /DR << /Font << /Helv 15 0 R /ZaDb 16 0 R >> >>
+    /DA (/Helv 0 Tf 0 g)
+  >>
+>>
+endobj
+2 0 obj <<
+  /Type /Pages
+  /Count 1
+  /Kids [3 0 R]
+>>
+endobj
+3 0 obj <<
+  /Type /Page
+  /Parent 2 0 R
+  /MediaBox [0 0 300 300]
+  /Annots [5 0 R 6 0 R 9 0 R 10 0 R 11 0 R]
+>>
+endobj
+% A radio group as Acrobat writes one whose values are no names: the values
+% are a list in the field (/Opt), and each button's on-state name (/0, /1)
+% is its place (Ff = radio 32768 + no-toggle-to-off 16384).
+4 0 obj <<
+  /FT /Btn
+  /T (choice)
+  /Ff 49152
+  /Opt [(pick-a) (pick-b)]
+  /V /1
+  /Kids [5 0 R 6 0 R]
+>>
+endobj
+5 0 obj <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 4 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [20 250 40 270]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+6 0 obj <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 4 0 R
+  /P 3 0 R
+  /F 4
+  /AS /1
+  /Rect [60 250 80 270]
+  /MK << /CA (l) >>
+  /AP << /N << /1 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+% The list of a radio group in unison, as an object of its own.
+7 0 obj [(same) (same)]
+endobj
+% A radio group in unison (Ff = radio 32768 + no-toggle-to-off 16384 +
+% radios-in-unison 33554432): its two buttons have one value and share the
+% on-state /0, so they go on together.
+8 0 obj <<
+  /FT /Btn
+  /T (unison)
+  /Ff 33603584
+  /Opt 7 0 R
+  /V /Off
+  /Kids [9 0 R 10 0 R]
+>>
+endobj
+9 0 obj <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 8 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [20 200 40 220]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+10 0 obj <<
+  /Type /Annot
+  /Subtype /Widget
+  /Parent 8 0 R
+  /P 3 0 R
+  /F 4
+  /AS /Off
+  /Rect [60 200 80 220]
+  /MK << /CA (l) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+% A checkbox merged with its widget, whose value is no Latin name
+% (Ja and a check mark, U+2713, in UTF-16BE), so Acrobat names it in a list.
+11 0 obj <<
+  /Type /Annot
+  /Subtype /Widget
+  /FT /Btn
+  /T (agree)
+  /Opt [<FEFF004A006100202713>]
+  /V /Off
+  /AS /Off
+  /P 3 0 R
+  /F 4
+  /Rect [20 150 40 170]
+  /MK << /CA (4) >>
+  /AP << /N << /0 13 0 R /Off 14 0 R >> >>
+>>
+endobj
+13 0 obj <<
+  /Type /XObject
+  /Subtype /Form
+  /BBox [0 0 20 20]
+  /Length 18
+>>
+stream
+0 g 5 5 10 10 re f
+endstream
+endobj
+14 0 obj <<
+  /Type /XObject
+  /Subtype /Form
+  /BBox [0 0 20 20]
+  /Length 3
+>>
+stream
+q Q
+endstream
+endobj
+15 0 obj <<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /Helvetica
+  /Encoding /WinAnsiEncoding
+>>
+endobj
+16 0 obj <<
+  /Type /Font
+  /Subtype /Type1
+  /BaseFont /ZapfDingbats
+>>
+endobj
+xref
+0 17
+0000000000 65535 f 
+0000000015 00000 n 
+0000000198 00000 n 
+0000000261 00000 n 
+0000000593 00000 n 
+0000000708 00000 n 
+0000000895 00000 n 
+0000001144 00000 n 
+0000001360 00000 n 
+0000001467 00000 n 
+0000001654 00000 n 
+0000001985 00000 n 
+0000000000 65535 f 
+0000002223 00000 n 
+0000002348 00000 n 
+0000002457 00000 n 
+0000002563 00000 n 
+trailer <<
+  /Root 1 0 R
+  /Size 17
+>>
+startxref
+2643
+%%EOF
