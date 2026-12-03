@@ -220,16 +220,20 @@ and the free list. Update sections (incremental saves) stay sparse.
 and password probing are ours. The file key, the `/U` and `/O` salts, every AES IV and every new
 half of the trailer's `/ID` come from `EPDF_FillSecureRandom`, the operating system's secure random
 source, never from `FX_Random` or `rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
+In WebAssembly the source is the host's `crypto.getRandomValues`, reached through our own bridge
+that reports failure where Emscripten's `getentropy` aborts the module.
 **Why.** Saves on different threads must not share pending security state. `FX_Random` is a
 Mersenne Twister with a 32-bit seed (time, pid and a stack address outside Windows): the public
 salts give the seed away, and with it a file key, without the password. A new `/ID` half is what
-keeps a signed revision's digest from confirming a guess at the document (see `signatures`).
+keeps a signed revision's digest from confirming a guess at the document (see `signatures`). An
+abort skips the save's cleanup and ends in an exception instead of a failed save.
 **Where.** `CPDF_Document` pending security, `fpdf_save.cpp`, `cpdf_security_handler.cpp`,
 `cpdf_crypto_handler.cpp`, `CPDF_Encryptor` and its callers in `cpdf_string.cpp` and
 `cpdf_stream.cpp`, `CPDF_Creator::InitID` (`AppendNewIDHalf`),
 `core/fxcrt/epdf_secure_random.{h,cpp}`.
 **Guarded by.** Encrypted save embedder tests (`EncryptedSavesShareNoKeyOrSalts`),
-`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save.
+`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save. No fork suite runs
+WebAssembly, so nothing here covers the bridge.
 **When upstream touches this.** The security handler and the save paths. New key, salt or IV bytes
 use `EPDF_FillSecureRandom` and fail when it fails. Two upstream draws still use `FX_Random`, and
 neither is secret: the `/Perms` filler bytes (encrypted under the file key) and the R≥5 branch of
