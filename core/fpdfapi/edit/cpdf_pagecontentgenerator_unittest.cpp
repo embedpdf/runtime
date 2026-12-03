@@ -467,6 +467,41 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessText) {
   EXPECT_EQ("Helvetica", font_desc->GetNameFor("FontName"));
 }
 
+TEST_F(CPDFPageContentGeneratorTest, ProcessTextWithUnsupportedType3Font) {
+  auto doc = std::make_unique<CPDF_TestDocument>();
+  doc->CreateNewDoc();
+
+  RetainPtr<CPDF_Dictionary> page_dict(doc->CreateNewPage(0));
+  auto test_page = pdfium::MakeRetain<CPDF_Page>(doc.get(), page_dict);
+
+  auto font_dict = doc->NewIndirect<CPDF_Dictionary>();
+  font_dict->SetNewFor<CPDF_Name>("Type", "Font");
+  font_dict->SetNewFor<CPDF_Name>("Subtype", "Type3");
+  RetainPtr<CPDF_Font> font =
+      CPDF_DocPageData::FromDocument(doc.get())->GetFont(font_dict);
+  ASSERT_TRUE(font);
+  ASSERT_TRUE(font->IsType3Font());
+
+  auto text_obj = std::make_unique<CPDF_TextObject>();
+  text_obj->mutable_text_state().SetFont(std::move(font));
+  text_obj->mutable_text_state().SetFontSize(12.0f);
+  text_obj->mutable_general_state().SetFillAlpha(0.5f);
+  text_obj->Transform(CFX_Matrix(1, 0, 0, 1, 100, 100));
+  text_obj->SetText("Type3");
+
+  CPDF_PageContentGenerator generator(test_page.Get());
+  fxcrt::ostringstream buf;
+  TestProcessText(&generator, &buf, text_obj.get());
+  // EmbedPDF(faithful-content-rewrite): the fork writes text in a Type 3
+  // font like any other, with the font object as its resource; upstream
+  // writes nothing for it.
+  EXPECT_EQ(
+      "q /FXE1 gs 1 0 0 1 100 100 cm BT 1 0 0 1 0 0 Tm /FXF1 12 Tf 0 Tr "
+      "<5479706533> Tj ET Q\n",
+      ByteString(buf));
+  EXPECT_TRUE(test_page->GetResources());
+}
+
 TEST_F(CPDFPageContentGeneratorTest, ProcessEmptyForm) {
   auto doc = std::make_unique<CPDF_TestDocument>();
   doc->CreateNewDoc();
