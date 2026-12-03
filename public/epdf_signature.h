@@ -674,8 +674,14 @@ EPDFSig_SetFieldLock(FPDF_DOCUMENT document,
 // Incremental save of the candidate into an owned buffer (release with
 // EPDF_FreeBuffer()), reporting where the serializer wrote object
 // |sig_objnum| (the /V dictionary from EPDFSig_Prepare) so the placeholders
-// can be located inside that span, never by searching the file. Returns
-// NULL when the save fails or the object was not written.
+// can be located inside that span, never by searching the file. The
+// revision's trailer gets a new second half of /ID (the changing
+// identifier), encrypted files included: 16 bytes from the operating
+// system's secure random source, inside the bytes the signature covers. Two
+// saves of the same candidate therefore have different digests, and a
+// digest confirms no guess at the document's content. Returns NULL when the
+// save fails (the secure source failing included) or the object was not
+// written.
 FPDF_EXPORT void* FPDF_CALLCONV
 EPDFSig_SaveCandidateToOwnedBuffer(FPDF_DOCUMENT candidate,
                                    uint32_t sig_objnum,

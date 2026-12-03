@@ -217,15 +217,17 @@ and the free list. Update sections (incremental saves) stay sparse.
 
 ### save-security
 **Rule.** Pending encryption settings belong to the document, not to a global. AES-256 encryption
-and password probing are ours. The file key, the `/U` and `/O` salts and every AES IV come from
-`EPDF_FillSecureRandom`, the operating system's secure random source, never from `FX_Random` or
-`rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
+and password probing are ours. The file key, the `/U` and `/O` salts, every AES IV and every new
+half of the trailer's `/ID` come from `EPDF_FillSecureRandom`, the operating system's secure random
+source, never from `FX_Random` or `rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
 **Why.** Saves on different threads must not share pending security state. `FX_Random` is a
 Mersenne Twister with a 32-bit seed (time, pid and a stack address outside Windows): the public
-salts give the seed away, and with it a file key, without the password.
+salts give the seed away, and with it a file key, without the password. A new `/ID` half is what
+keeps a signed revision's digest from confirming a guess at the document (see `signatures`).
 **Where.** `CPDF_Document` pending security, `fpdf_save.cpp`, `cpdf_security_handler.cpp`,
 `cpdf_crypto_handler.cpp`, `CPDF_Encryptor` and its callers in `cpdf_string.cpp` and
-`cpdf_stream.cpp`, `core/fxcrt/epdf_secure_random.{h,cpp}`.
+`cpdf_stream.cpp`, `CPDF_Creator::InitID` (`AppendNewIDHalf`),
+`core/fxcrt/epdf_secure_random.{h,cpp}`.
 **Guarded by.** Encrypted save embedder tests (`EncryptedSavesShareNoKeyOrSalts`),
 `epdf_secure_random_unittest.cpp`; the thread soak's encrypted save.
 **When upstream touches this.** The security handler and the save paths. New key, salt or IV bytes
@@ -522,11 +524,16 @@ null. Keep `font_index_` declared after
 **When upstream touches this.** Annotation drawing.
 
 ### signatures
-**Rule.** Revisions, signature reading and signing support, and the document security store.
-**Why.** Digital signatures, and keeping them checkable for years.
+**Rule.** Revisions, signature reading and signing support, and the document security store. A
+signing candidate's save always writes a new second half of `/ID` (the changing identifier), from
+the secure random source, also where other incremental saves of an encrypted file keep the old one.
+**Why.** Digital signatures, and keeping them checkable for years. Only a digest leaves for a
+remote key or a timestamp authority; without bytes no one can guess, it confirms a guess at a
+document made from a known template.
 **Where.** `epdf_signature.cpp`, `epdf_revision_*`, `epdf_dss.cpp` (ours), hooks in the parser and
-creator.
-**Guarded by.** `epdf_signature_embeddertest.cpp`, `epdf_dss_embeddertest.cpp`.
+creator (`CPDF_Creator::RequireNewChangingID`).
+**Guarded by.** `epdf_signature_embeddertest.cpp` (`*ChangingIdentifier`),
+`epdf_dss_embeddertest.cpp`.
 **When upstream touches this.** Parser revision handling and the creator.
 
 ### embed-metadata
