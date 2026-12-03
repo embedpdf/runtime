@@ -1,8 +1,26 @@
+diff --git a/config/c++/BUILD.gn b/config/c++/BUILD.gn
+index bcb4df5c0..e78f26cc5 100644
+--- a/config/c++/BUILD.gn
++++ b/config/c++/BUILD.gn
+@@ -26,7 +26,12 @@ config("runtime_library") {
+   if (!libcxx_is_shared) {
+     # Don't leak any symbols on a static build.
+     defines += [ "_LIBCPP_DISABLE_VISIBILITY_ANNOTATIONS" ]
+-    if (!export_libcxxabi_from_executables && !is_win && !is_apple) {
++    # EmbedPDF: keep libc++abi hidden on Apple too. Chromium stopped hiding
++    # it there (build c0761ba1a) because it links the system libc++abi
++    # instead, but PDFium's buildtools still links the in-tree copy into our
++    # shared library, which would then export every __cxa_* and typeinfo
++    # symbol.
++    if (!export_libcxxabi_from_executables && !is_win) {
+       defines += [ "_LIBCXXABI_DISABLE_VISIBILITY_ANNOTATIONS" ]
+     }
+   }
 diff --git a/toolchain/apple/toolchain.gni b/toolchain/apple/toolchain.gni
-index d9135a160..8fc71b201 100644
+index c80a644d1..890208285 100644
 --- a/toolchain/apple/toolchain.gni
 +++ b/toolchain/apple/toolchain.gni
-@@ -632,6 +632,16 @@ template("single_apple_toolchain") {
+@@ -655,6 +655,16 @@ template("single_apple_toolchain") {
        nm = "${prefix}llvm-nm"
        otool = "${prefix}llvm-otool"
  
