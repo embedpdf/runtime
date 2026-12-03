@@ -39,9 +39,9 @@
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/containers/contains.h"
+#include "core/fxcrt/epdf_secure_random.h"
 #include "core/fxcrt/fixed_size_data_vector.h"
 #include "core/fxcrt/fx_extension.h"
-#include "core/fxcrt/fx_random.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/mask.h"
 #include "core/fxcrt/raw_span.h"
@@ -226,6 +226,19 @@ class SaveObjectWorklist {
   std::deque<uint32_t> preferred_;
   std::deque<uint32_t> pending_;
 };
+
+// EmbedPDF(save-security): a new half of /ID is 16 bytes from the secure
+// random source. FX_Random follows from a 32-bit seed, so its bytes could be
+// found again.
+bool AppendNewIDHalf(CPDF_Array* id_array) {
+  std::array<uint8_t, 16> half;
+  if (!EPDF_FillSecureRandom(half)) {
+    return false;
+  }
+  id_array->AppendNew<CPDF_String>(pdfium::as_byte_span(half),
+                                   CPDF_String::DataType::kIsHex);
+  return true;
+}
 
 }  // namespace
 
@@ -933,7 +946,11 @@ bool CPDF_Creator::Create(Mask<CreateFlags> flags, int32_t file_version) {
   decided_unchanged_ = false;
   skip_empty_revision_ = false;
 
-  InitID();
+  // EmbedPDF(save-security): no save without a secure new identifier.
+  if (!InitID()) {
+    failure_reason_ = FailureReason::kOther;
+    return false;
+  }
   // EmbedPDF(save-traversal): pick the trailer, root, /Info and /Encrypt once,
   // before writing.
   if (!BuildTrailer()) {
@@ -986,7 +1003,9 @@ bool CPDF_Creator::BuildTrailer() {
   return true;
 }
 
-void CPDF_Creator::InitID() {
+// EmbedPDF(save-security): every new half comes from AppendNewIDHalf(). With
+// no old identifier, the second half repeats the new first half.
+bool CPDF_Creator::InitID() {
   DCHECK(!id_array_);
 
   id_array_ = document_->New<CPDF_Array>();
@@ -998,11 +1017,8 @@ void CPDF_Creator::InitID() {
       pOldIDArray ? pOldIDArray->GetObjectAt(0) : nullptr;
   if (pID1) {
     id_array_->Append(pID1->Clone());
-  } else {
-    std::array<uint32_t, 4> file_id;
-    FX_Random::Fill(file_id);
-    id_array_->AppendNew<CPDF_String>(pdfium::as_byte_span(file_id),
-                                      CPDF_String::DataType::kIsHex);
+  } else if (!AppendNewIDHalf(id_array_.Get())) {
+    return false;
   }
 
   if (pOldIDArray) {
@@ -1011,17 +1027,14 @@ void CPDF_Creator::InitID() {
     // drawing's) is written as given, both halves.
     if (!parser_ && pID2) {
       id_array_->Append(pID2->Clone());
-      return;
+      return true;
     }
-    if (is_incremental_ && encrypt_dict_ && pID2) {
+    // EmbedPDF(signatures): never for a signing candidate.
+    if (is_incremental_ && encrypt_dict_ && pID2 && !require_new_changing_id_) {
       id_array_->Append(pID2->Clone());
-      return;
+      return true;
     }
-    std::array<uint32_t, 4> file_id;
-    FX_Random::Fill(file_id);
-    id_array_->AppendNew<CPDF_String>(pdfium::as_byte_span(file_id),
-                                      CPDF_String::DataType::kIsHex);
-    return;
+    return AppendNewIDHalf(id_array_.Get());
   }
 
   id_array_->Append(id_array_->GetObjectAt(0)->Clone());
@@ -1038,6 +1051,8 @@ void CPDF_Creator::InitID() {
       security_changed_ = true;
     }
   }
+  // EmbedPDF(save-security): every new half this save needed was drawn.
+  return true;
 }
 
 bool CPDF_Creator::Continue() {

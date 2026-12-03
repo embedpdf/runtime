@@ -27,6 +27,7 @@
 #include "public/epdf_layer.h"
 #include "public/epdf_save.h"
 #include "public/fpdf_annot.h"
+#include "public/fpdf_doc.h"
 #include "public/fpdf_edit.h"
 #include "public/fpdf_save.h"
 #include "public/fpdf_signature.h"
@@ -676,18 +677,13 @@ struct Sealed {
   std::string digest_hex;
 };
 
-// save -> seal -> write for an already prepared /V |value|.
-bool SealPrepared(FPDF_DOCUMENT doc, uint32_t value, int digest_algorithm, Sealed* out) {
-  unsigned long long size = 0;
-  unsigned long long obj_offset = 0;
-  unsigned long long obj_len = 0;
-  void* buffer = EPDFSig_SaveCandidateToOwnedBuffer(doc, value, &size, &obj_offset, &obj_len);
-  if (!buffer) {
-    ADD_FAILURE() << "EPDFSig_SaveCandidateToOwnedBuffer failed for value " << value;
-    return false;
-  }
-  out->bytes.assign(static_cast<unsigned char*>(buffer), static_cast<unsigned char*>(buffer) + size);
-  EPDF_FreeBuffer(buffer);
+// seal -> write for candidate bytes already saved into |out->bytes|, whose
+// /V object the save wrote at [obj_offset, obj_offset + obj_len).
+bool SealSaved(unsigned long long obj_offset,
+               unsigned long long obj_len,
+               int digest_algorithm,
+               Sealed* out) {
+  const unsigned long long size = out->bytes.size();
   unsigned char digest[64];
   unsigned long len = sizeof(digest);
   if (!EPDFSig_Seal(out->bytes.data(), size, obj_offset, obj_len, digest_algorithm, out->range,
@@ -705,6 +701,21 @@ bool SealPrepared(FPDF_DOCUMENT doc, uint32_t value, int digest_algorithm, Seale
   }
   return EPDFSig_WriteContents(out->bytes.data(), size, out->contents_offset, out->contents_hex_len,
                                kFakeCms, sizeof(kFakeCms));
+}
+
+// save -> seal -> write for an already prepared /V |value|.
+bool SealPrepared(FPDF_DOCUMENT doc, uint32_t value, int digest_algorithm, Sealed* out) {
+  unsigned long long size = 0;
+  unsigned long long obj_offset = 0;
+  unsigned long long obj_len = 0;
+  void* buffer = EPDFSig_SaveCandidateToOwnedBuffer(doc, value, &size, &obj_offset, &obj_len);
+  if (!buffer) {
+    ADD_FAILURE() << "EPDFSig_SaveCandidateToOwnedBuffer failed for value " << value;
+    return false;
+  }
+  out->bytes.assign(static_cast<unsigned char*>(buffer), static_cast<unsigned char*>(buffer) + size);
+  EPDF_FreeBuffer(buffer);
+  return SealSaved(obj_offset, obj_len, digest_algorithm, out);
 }
 
 // prepare -> save -> seal -> write, returning the signed bytes.
@@ -2734,8 +2745,10 @@ TEST_F(EPDFSignatureEmbedderTest, FileCandidateSaveSealSpanAndFileDigestAgree) {
   EPDF_FreeBuffer(raw);
 
   // The writer save (this fixture collects FPDF_FILEWRITE output): the same
-  // size and object span. The bytes differ only in the fresh /ID each save
-  // draws, so the seal comparisons below run on ONE save.
+  // size and object span. The bytes differ only in the second half of /ID,
+  // which every candidate save draws anew from the secure random source
+  // (CandidateSavesWriteANewChangingIdentifier), so the seal comparisons
+  // below run on ONE save.
   ClearString();
   unsigned long long fsize = 0;
   unsigned long long foff = 0;
@@ -2797,6 +2810,326 @@ TEST_F(EPDFSignatureEmbedderTest, FileCandidateSaveSealSpanAndFileDigestAgree) {
   // The digest refuses a range past the file.
   unsigned long long bad[4] = {0, 10, static_cast<unsigned long long>(patched.size()), 10};
   EXPECT_FALSE(EPDFSig_DigestFileRange(&access, bad, EPDF_DIGEST_SHA256, fdigest, &fdlen));
+}
+
+// ---------------------------------------------------------------------------
+// The changing identifier. Every candidate save writes 16 bytes from the
+// secure random source as the second half of /ID, encrypted files included.
+// The bytes a signature covers then hold something no one can guess, so the
+// digest a key or a timestamp authority receives confirms no guess at the
+// document, even one made from a known template with a few values filled in.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+class CollectingFileWriter final : public FPDF_FILEWRITE {
+ public:
+  CollectingFileWriter() {
+    version = 1;
+    WriteBlock = WriteBlockImpl;
+  }
+
+  const std::string& data() const { return data_; }
+
+ private:
+  static int WriteBlockImpl(FPDF_FILEWRITE* self,
+                            const void* data,
+                            unsigned long size) {
+    static_cast<CollectingFileWriter*>(self)->data_.append(
+        static_cast<const char*>(data), size);
+    return 1;
+  }
+
+  std::string data_;
+};
+
+enum class CandidateSave { kBuffer, kWriter };
+
+const char* SaveName(CandidateSave save) {
+  return save == CandidateSave::kBuffer ? "buffer save" : "writer save";
+}
+
+constexpr char kFixedSigningTime[] = "D:20261203120000Z";
+
+// One half of the /ID that |doc|'s last trailer holds, as raw bytes; empty
+// when it has none.
+std::string FileIdentifier(FPDF_DOCUMENT doc, FPDF_FILEIDTYPE half) {
+  const unsigned long len = FPDF_GetFileIdentifier(doc, half, nullptr, 0);
+  if (len == 0) {
+    return std::string();
+  }
+  std::vector<char> buffer(len);
+  EXPECT_EQ(len, FPDF_GetFileIdentifier(doc, half, buffer.data(), len));
+  return std::string(buffer.data(), len - 1);  // without the terminating NUL
+}
+
+// |base| (opened with |password|) signed on a new field, with the same
+// inputs and signing time on every call: prepares |subfilter|, saves the
+// candidate through |save|, seals it and writes the stand-in CMS.
+bool SignWithFixedInputs(const std::string& base,
+                         const char* password,
+                         int subfilter,
+                         CandidateSave save,
+                         Sealed* out) {
+  embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+      base.data(), base.size(), password));
+  if (!doc) {
+    ADD_FAILURE() << "the base did not open";
+    return false;
+  }
+  ScopedFPDFPage page(FPDF_LoadPage(doc.get(), 0));
+  if (!page) {
+    ADD_FAILURE() << "page 0 did not load";
+    return false;
+  }
+  const uint32_t field = CreateSignatureField(doc.get(), page.get(), L"sig");
+  page.reset();
+  if (field == 0) {
+    return false;
+  }
+  EPDF_SIG_PREPARE opts = DefaultPrepare();
+  opts.subfilter = subfilter;
+  opts.signing_time = kFixedSigningTime;
+  const uint32_t value = EPDFSig_Prepare(doc.get(), field, &opts);
+  if (value == 0) {
+    ADD_FAILURE() << "EPDFSig_Prepare refused";
+    return false;
+  }
+  if (save == CandidateSave::kBuffer) {
+    return SealPrepared(doc.get(), value, opts.digest, out);
+  }
+  CollectingFileWriter writer;
+  unsigned long long size = 0;
+  unsigned long long obj_offset = 0;
+  unsigned long long obj_len = 0;
+  if (!EPDFSig_SaveCandidate(doc.get(), value, &writer, &size, &obj_offset,
+                             &obj_len)) {
+    ADD_FAILURE() << "EPDFSig_SaveCandidate failed";
+    return false;
+  }
+  out->bytes.assign(writer.data().begin(), writer.data().end());
+  if (out->bytes.size() != size) {
+    ADD_FAILURE() << "the writer save reported " << size << " bytes, wrote "
+                  << out->bytes.size();
+    return false;
+  }
+  return SealSaved(obj_offset, obj_len, opts.digest, out);
+}
+
+// What a signed result holds: its /ID halves, its security handler's
+// revision (-1 when it isn't encrypted) and, read back through the
+// signature model, the last signature's digest and /M.
+struct SignedResult {
+  std::string permanent;
+  std::string changing;
+  int security_revision = -1;
+  std::string digest_hex;
+  std::wstring signing_time;
+};
+
+// Reopens |sealed| with |password| (it must open) and reads the signature
+// that was added last.
+SignedResult ReadSignedResult(const Sealed& sealed,
+                              const char* password,
+                              int kind) {
+  SignedResult result;
+  const std::string bytes = BytesOf(sealed);
+  embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+      bytes.data(), bytes.size(), password));
+  if (!doc) {
+    ADD_FAILURE() << "the signed result does not open with its password";
+    return result;
+  }
+  result.permanent = FileIdentifier(doc.get(), FILEIDTYPE_PERMANENT);
+  result.changing = FileIdentifier(doc.get(), FILEIDTYPE_CHANGING);
+  result.security_revision = FPDF_GetSecurityHandlerRevision(doc.get());
+  EPDF_SIGNATURE_MODEL model = EPDFSig_LoadModel(doc.get());
+  if (!model) {
+    ADD_FAILURE() << "no signature model";
+    return result;
+  }
+  const int last = EPDFSig_Count(model) - 1;
+  EXPECT_TRUE(EPDFSig_IsSigned(model, last));
+  EXPECT_EQ(kind, EPDFSig_GetKind(model, last));
+  EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, EPDFSig_GetCoverage(model, last));
+  unsigned long long range[4];
+  if (EPDFSig_GetByteRange(model, last, range)) {
+    result.digest_hex = HexDigest(doc.get(), range, EPDF_DIGEST_SHA256);
+  }
+  result.signing_time =
+      ReadModelText(EPDFSig_GetString, model, last, EPDF_SIG_STRING_M);
+  EPDFSig_CloseModel(model);
+  return result;
+}
+
+// Signs |base| twice with the same inputs, through |save|, and checks what
+// the rule promises: each signed revision has a new second half of /ID, 16
+// bytes, unlike the other's and the base's, so the two digests differ. The
+// first half stays the base's; a base without /ID gets a new one whose
+// second half repeats the first. An encrypted base stays encrypted the same
+// way.
+void ExpectNewChangingIdentifiers(const std::string& base,
+                                  const char* password,
+                                  int subfilter,
+                                  CandidateSave save) {
+  std::string base_permanent;
+  std::string base_changing;
+  int base_security_revision = -1;
+  {
+    embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+        base.data(), base.size(), password));
+    ASSERT_TRUE(doc);
+    base_permanent = FileIdentifier(doc.get(), FILEIDTYPE_PERMANENT);
+    base_changing = FileIdentifier(doc.get(), FILEIDTYPE_CHANGING);
+    base_security_revision = FPDF_GetSecurityHandlerRevision(doc.get());
+  }
+  const int kind = subfilter == EPDF_SIG_SUBFILTER_ETSI_RFC3161
+                       ? EPDF_SIG_KIND_DOC_TIMESTAMP
+                       : EPDF_SIG_KIND_SIGNATURE;
+
+  Sealed first_sealed;
+  Sealed second_sealed;
+  ASSERT_TRUE(
+      SignWithFixedInputs(base, password, subfilter, save, &first_sealed));
+  ASSERT_TRUE(
+      SignWithFixedInputs(base, password, subfilter, save, &second_sealed));
+  EXPECT_EQ(base, BytesOf(first_sealed).substr(0, base.size()));
+  const SignedResult first = ReadSignedResult(first_sealed, password, kind);
+  const SignedResult second = ReadSignedResult(second_sealed, password, kind);
+
+  for (const SignedResult* result : {&first, &second}) {
+    EXPECT_EQ(16u, result->changing.size());
+    if (base_permanent.empty()) {
+      EXPECT_EQ(16u, result->permanent.size());
+      EXPECT_EQ(result->permanent, result->changing);
+    } else {
+      EXPECT_EQ(base_permanent, result->permanent);
+      EXPECT_NE(base_changing, result->changing);
+    }
+    EXPECT_EQ(base_security_revision, result->security_revision);
+    // /M, written in the new revision, decrypts with the reopened key.
+    EXPECT_EQ(L"D:20261203120000Z", result->signing_time);
+  }
+  EXPECT_NE(first.changing, second.changing);
+  EXPECT_EQ(first_sealed.digest_hex, first.digest_hex);
+  EXPECT_EQ(second_sealed.digest_hex, second.digest_hex);
+  EXPECT_NE(first.digest_hex, second.digest_hex);
+}
+
+// A classic-xref document of three objects whose trailer holds |id|.
+std::string RawPdfWithId(const std::string& id) {
+  std::string bytes = MakeRawPdf(BasicObjects()).bytes;
+  const size_t trailer_end = bytes.rfind(">>\nstartxref");
+  EXPECT_NE(std::string::npos, trailer_end);
+  bytes.insert(trailer_end, id);
+  return bytes;
+}
+
+constexpr char kKnownId[] =
+    " /ID[<00112233445566778899AABBCCDDEEFF>"
+    "<FFEEDDCCBBAA99887766554433221100>]";
+
+}  // namespace
+
+TEST_F(EPDFSignatureEmbedderTest, CandidateSavesWriteANewChangingIdentifier) {
+  const std::string with_id = RawPdfWithId(kKnownId);
+  const std::string without_id = MakeRawPdf(BasicObjects()).bytes;
+  for (int subfilter : {EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED,
+                        EPDF_SIG_SUBFILTER_ETSI_RFC3161}) {
+    for (CandidateSave save :
+         {CandidateSave::kBuffer, CandidateSave::kWriter}) {
+      for (const std::string* base : {&with_id, &without_id}) {
+        SCOPED_TRACE(testing::Message()
+                     << "subfilter " << subfilter << ", " << SaveName(save)
+                     << ", " << (base == &with_id ? "with" : "without")
+                     << " /ID");
+        ExpectNewChangingIdentifiers(*base, nullptr, subfilter, save);
+      }
+    }
+  }
+}
+
+// Everything else in the two signed files is the same: the /ID is all that
+// tells their digests apart.
+TEST_F(EPDFSignatureEmbedderTest,
+       CandidateSavesDifferOnlyInTheChangingIdentifier) {
+  const std::string base = RawPdfWithId(kKnownId);
+  for (CandidateSave save : {CandidateSave::kBuffer, CandidateSave::kWriter}) {
+    SCOPED_TRACE(SaveName(save));
+    Sealed first;
+    Sealed second;
+    ASSERT_TRUE(SignWithFixedInputs(
+        base, nullptr, EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED, save, &first));
+    ASSERT_TRUE(SignWithFixedInputs(
+        base, nullptr, EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED, save, &second));
+    const std::string a = BytesOf(first);
+    const std::string b = BytesOf(second);
+    ASSERT_EQ(a.size(), b.size());
+    const size_t id_start = a.rfind("/ID");
+    ASSERT_NE(std::string::npos, id_start);
+    ASSERT_GT(id_start, base.size());
+    const size_t id_end = a.find(']', id_start);
+    ASSERT_NE(std::string::npos, id_end);
+    EXPECT_EQ(id_start, b.rfind("/ID"));
+    EXPECT_EQ(a.substr(0, id_start), b.substr(0, id_start));
+    EXPECT_EQ(a.substr(id_end), b.substr(id_end));
+    EXPECT_NE(a.substr(id_start, id_end - id_start),
+              b.substr(id_start, id_end - id_start));
+  }
+}
+
+// An encrypted file is no exception: its incremental saves keep the old
+// second half, a signing candidate's does not. RC4 and AES-128 derive the
+// file key from the first half, AES-256 from neither, so the signed result
+// still opens with its password.
+TEST_F(EPDFSignatureEmbedderTest,
+       EncryptedCandidateSavesWriteANewChangingIdentifier) {
+  const std::pair<const char*, const char*> fixtures[] = {
+      {"encrypted_hello_world_r2.pdf", "\xc3\xa2ge"},  // RC4, 40 bits
+      {"encrypted_hello_world_r3.pdf", "\xc3\xa2ge"},  // RC4, 128 bits
+      {"encrypted.pdf", "1234"},                       // AES-128
+      {"encrypted_hello_world_r5.pdf", "\xc3\xa2ge"},  // AES-256
+      {"encrypted_hello_world_r6.pdf", "\xc3\xa2ge"},  // AES-256
+  };
+  for (const auto& [filename, password] : fixtures) {
+    const std::string path = PathService::GetTestFilePath(filename);
+    const std::vector<uint8_t> contents = GetFileContents(path.c_str());
+    ASSERT_FALSE(contents.empty()) << filename;
+    const std::string base(contents.begin(), contents.end());
+    for (int subfilter : {EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED,
+                          EPDF_SIG_SUBFILTER_ETSI_RFC3161}) {
+      for (CandidateSave save :
+           {CandidateSave::kBuffer, CandidateSave::kWriter}) {
+        SCOPED_TRACE(testing::Message() << filename << ", subfilter "
+                                        << subfilter << ", " << SaveName(save));
+        ExpectNewChangingIdentifiers(base, password, subfilter, save);
+      }
+    }
+  }
+}
+
+// Only a candidate's save asks for a new second half: an ordinary
+// incremental save of an encrypted file keeps the old one, as upstream does.
+TEST_F(EPDFSignatureEmbedderTest,
+       EncryptedIncrementalSaveKeepsItsChangingIdentifier) {
+  ASSERT_TRUE(
+      OpenDocumentWithPassword("encrypted_hello_world_r3.pdf", "\xc3\xa2ge"));
+  const std::string permanent =
+      FileIdentifier(document(), FILEIDTYPE_PERMANENT);
+  const std::string changing = FileIdentifier(document(), FILEIDTYPE_CHANGING);
+  ASSERT_EQ(16u, changing.size());
+  ScopedFPDFPage page(FPDF_LoadPage(document(), 0));
+  ASSERT_TRUE(page);
+  ASSERT_NE(0u, CreateSignatureField(document(), page.get(), L"sig"));
+  page.reset();
+  ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, FPDF_INCREMENTAL));
+  const std::string saved = GetString();
+  embedpdf_test::ScopedTestDocument reopened(
+      embedpdf_test::LoadMemDocumentForTest(saved.data(), saved.size(),
+                                            "\xc3\xa2ge"));
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(permanent, FileIdentifier(reopened.get(), FILEIDTYPE_PERMANENT));
+  EXPECT_EQ(changing, FileIdentifier(reopened.get(), FILEIDTYPE_CHANGING));
 }
 
 // ---------------------------------------------------------------------------

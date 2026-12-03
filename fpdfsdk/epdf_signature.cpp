@@ -2059,6 +2059,11 @@ bool SaveCandidateThrough(CPDF_Document* doc,
     // The creator buffers through its own archive and flushes on
     // destruction; the offsets are copied out before that.
     CPDF_Creator creator(doc, std::move(archive));
+    // The revision always gets a new second half of /ID, encrypted files
+    // included: 16 secure random bytes inside what the signature covers, so
+    // the digest a key or a timestamp authority receives confirms no guess
+    // at the document. The save fails when the secure source does.
+    creator.RequireNewChangingID();
     if (const CPDF_Document::PendingSecurity* pending =
             doc->GetPendingSecurity()) {
       if (pending->mode == CPDF_Document::PendingSecurityMode::kEncrypt) {

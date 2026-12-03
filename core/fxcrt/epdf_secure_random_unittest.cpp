@@ -34,11 +34,11 @@ TEST(EPDFSecureRandomTest, TwoCallsDiffer) {
   EXPECT_NE(first, second);
 }
 
-// The sources take a limited number of bytes per call (getentropy: 256), so a
-// large buffer is filled in chunks. No 32-byte window may stay zero: one that
-// did would be a chunk the loop skipped.
+// The sources take a limited number of bytes per call (crypto.getRandomValues:
+// 64 KiB), so a large buffer is filled in chunks. No 32-byte window may stay
+// zero: one that did would be a chunk the loop skipped.
 TEST(EPDFSecureRandomTest, FillsALargeBufferToTheEnd) {
-  std::vector<uint8_t> buffer(4096 + 32, 0);
+  std::vector<uint8_t> buffer(64 * 1024 + 32, 0);
   ASSERT_TRUE(EPDF_FillSecureRandom(buffer));
   const pdfium::span<const uint8_t> bytes(buffer);
   for (size_t offset = 0; offset < bytes.size(); offset += 32) {

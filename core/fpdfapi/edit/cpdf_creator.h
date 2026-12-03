@@ -98,6 +98,13 @@ class CPDF_Creator final : public CPDF_WriteContext {
   void SetEncryption(RetainPtr<CPDF_Dictionary> encrypt_dict,
                      RetainPtr<CPDF_SecurityHandler> security_handler);
 
+  // EmbedPDF(signatures): for a signing candidate's save. The revision gets a
+  // new second half of /ID (the changing identifier) even where InitID()
+  // would keep the old one, in an incremental save of an encrypted file. The
+  // bytes a signature covers then always hold 16 secure random bytes, so its
+  // digest can't confirm a guess at the document.
+  void RequireNewChangingID() { require_new_changing_id_ = true; }
+
  private:
   enum class Stage {
     kInvalid = -1,
@@ -123,7 +130,8 @@ class CPDF_Creator final : public CPDF_WriteContext {
   // EmbedPDF(layer-save): picks what an incremental save writes; replaces
   // InitNewObjNumOffsets().
   void PrepareIncrementalObjects();
-  void InitID();
+  // EmbedPDF(save-security): false when the secure random source fails.
+  bool InitID();
   // EmbedPDF(save-traversal): picks the trailer, root, /Info and /Encrypt.
   bool BuildTrailer();
 
@@ -185,6 +193,8 @@ class CPDF_Creator final : public CPDF_WriteContext {
   // EmbedPDF(layer-save): the append-only mode, and why a save failed.
   bool is_incremental_append_only_ = false;
   FailureReason failure_reason_ = FailureReason::kNone;
+  // EmbedPDF(signatures): see RequireNewChangingID().
+  bool require_new_changing_id_ = false;
 };
 
 #endif  // CORE_FPDFAPI_EDIT_CPDF_CREATOR_H_
