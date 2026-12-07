@@ -1173,6 +1173,9 @@ void WriteCheckSymbol(fxcrt::ostringstream& stream,
 }
 
 // The dictionary of a form XObject that draws in `bbox`, placed by `matrix`.
+// It always holds /Resources, an empty one when the drawing names nothing:
+// Acrobat's signature check fails with "Expected a dict object" on a signed
+// field whose appearance has none, and ISO 32000 strongly recommends one.
 RetainPtr<CPDF_Dictionary> NewFormXObjectDict(
     const CFX_FloatRect& bbox,
     const CFX_Matrix& matrix,
@@ -1183,9 +1186,9 @@ RetainPtr<CPDF_Dictionary> NewFormXObjectDict(
   stream_dict->SetNewFor<CPDF_Name>("Subtype", "Form");
   stream_dict->SetMatrixFor("Matrix", matrix);
   stream_dict->SetRectFor("BBox", bbox);
-  if (resources) {
-    stream_dict->SetFor("Resources", std::move(resources));
-  }
+  stream_dict->SetFor("Resources", resources
+                                       ? std::move(resources)
+                                       : pdfium::MakeRetain<CPDF_Dictionary>());
   return stream_dict;
 }
 

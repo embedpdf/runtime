@@ -2041,6 +2041,80 @@ TEST_F(EPDFFormEmbedderTest, WidgetInNoFieldDrawsItsBox) {
   UnloadPage(page);
 }
 
+// Every appearance a form drawer writes holds /Resources, an empty one when
+// the drawing names nothing: Acrobat fails to check a signature whose field
+// shows a box without it ("Expected a dict object"). The box-like kinds draw
+// no text, so nothing else gives them a /Resources.
+TEST_F(EPDFFormEmbedderTest, EveryDrawnFieldAppearanceHoldsResources) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+
+  struct Case {
+    const wchar_t* name;
+    int family;
+    const char* on_state;
+  };
+  const Case cases[] = {
+      {L"signature", EPDF_FORMFIELD_FAMILY_SIGNATURE, nullptr},
+      {L"checkbox", EPDF_FORMFIELD_FAMILY_CHECKBOX, "Yes"},
+      {L"radio", EPDF_FORMFIELD_FAMILY_RADIO, "one"},
+      {L"button", EPDF_FORMFIELD_FAMILY_PUSHBUTTON, nullptr},
+  };
+  std::vector<uint32_t> widgets;
+  float bottom = 20;
+  for (const Case& c : cases) {
+    SCOPED_TRACE(testing::Message() << c.name);
+    const uint32_t field = EPDFForm_CreateField(
+        document(), c.family, GetFPDFWideString(c.name).get(), 0);
+    ASSERT_GT(field, 0u);
+    const uint32_t widget =
+        CreateWidgetAnnot(page, 20, bottom, 180, bottom + 40);
+    ASSERT_GT(widget, 0u);
+    ASSERT_TRUE(EPDFForm_AttachWidget(document(), field, widget, c.on_state,
+                                      nullptr, 0));
+    widgets.push_back(widget);
+    bottom += 50;
+  }
+  // A signature field's box drawn again (a placed mark cleared), and a widget
+  // in no field, which shows the same box.
+  const uint32_t loose = CreateWidgetAnnot(page, 200, 20, 360, 60);
+  ASSERT_GT(loose, 0u);
+  for (uint32_t widget : {widgets[0], loose}) {
+    ScopedFPDFAnnotation annot(EPDFPage_GetAnnotByObjectNumber(page, widget));
+    ASSERT_TRUE(annot);
+    ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(annot.get()));
+  }
+  widgets.push_back(loose);
+  UnloadPage(page);
+
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document());
+  for (uint32_t widget : widgets) {
+    SCOPED_TRACE(widget);
+    RetainPtr<const CPDF_Dictionary> dict =
+        ToDictionary(doc->GetOrParseIndirectObject(widget));
+    ASSERT_TRUE(dict);
+    RetainPtr<const CPDF_Dictionary> ap = dict->GetDictFor("AP");
+    ASSERT_TRUE(ap);
+    // /N is one stream, or a dictionary of states.
+    std::vector<RetainPtr<const CPDF_Stream>> streams;
+    if (RetainPtr<const CPDF_Stream> normal = ap->GetStreamFor("N")) {
+      streams.push_back(std::move(normal));
+    } else if (RetainPtr<const CPDF_Dictionary> states = ap->GetDictFor("N")) {
+      CPDF_DictionaryLocker locker(states);
+      for (const auto& it : locker) {
+        RetainPtr<const CPDF_Stream> state = ToStream(it.second->GetDirect());
+        ASSERT_TRUE(state) << it.first;
+        streams.push_back(std::move(state));
+      }
+    }
+    ASSERT_FALSE(streams.empty());
+    for (const auto& stream : streams) {
+      EXPECT_TRUE(stream->GetDict()->GetDictFor("Resources"));
+    }
+  }
+}
+
 TEST_F(EPDFFormEmbedderTest, GenerateFormFieldAPRefusesAnotherSubtype) {
   ASSERT_TRUE(OpenDocument("hello_world.pdf"));
   FPDF_PAGE page = LoadPage(0);

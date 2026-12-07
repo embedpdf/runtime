@@ -17,6 +17,7 @@
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_document.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
+#include "core/fpdfapi/parser/cpdf_stream.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fxcrt/data_vector.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
@@ -878,6 +879,49 @@ TEST_F(EPDFSignatureEmbedderTest, SignRoundTrip) {
   EXPECT_NE(std::string::npos, ReadDiffValue(diff, field_row, EPDF_DIFF_NEW).find("/V "));
   EXPECT_NE(std::string::npos, ReadDiffValue(diff, field_row, EPDF_DIFF_NEW).find("/Lock "));
   EPDFObjectDiff_Close(diff);
+}
+
+// A field this engine made, signed without a picture, keeps the box it was
+// drawn with, and the signed revision seals that box. Acrobat reads the
+// /Resources of a signed field's appearance and fails the whole check
+// ("Expected a dict object") when there is none, so the box holds one.
+TEST_F(EPDFSignatureEmbedderTest, ABoxSignedWithoutAPictureHoldsResources) {
+  ASSERT_TRUE(OpenDocument("text_form.pdf"));
+  ScopedFPDFPage page(FPDF_LoadPage(document(), 0));
+  ASSERT_TRUE(page);
+  const uint32_t field = CreateSignatureField(document(), page.get(), L"sig1");
+  ASSERT_NE(0u, field);
+  page.reset();
+
+  EPDF_SIG_PREPARE opts = {};
+  opts.subfilter = EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED;
+  opts.digest = EPDF_DIGEST_SHA256;
+  opts.contents_size = 2048;
+  opts.signing_time = "D:20261207120000Z";
+  Sealed sealed;
+  ASSERT_TRUE(SignField(document(), field, opts, &sealed));
+
+  embedpdf_test::ScopedTestDocument signed_doc(
+      embedpdf_test::LoadMemDocumentForTest(sealed.bytes.data(),
+                                            sealed.bytes.size(), nullptr));
+  ASSERT_TRUE(signed_doc);
+  EPDF_SIGNATURE_MODEL model = EPDFSig_LoadModel(signed_doc.get());
+  ASSERT_TRUE(model);
+  ASSERT_EQ(1, EPDFSig_Count(model));
+  ASSERT_TRUE(EPDFSig_IsSigned(model, 0));
+  const uint32_t widget = EPDFSig_GetWidgetObjNum(model, 0);
+  EPDFSig_CloseModel(model);
+  ASSERT_NE(0u, widget);
+
+  RetainPtr<const CPDF_Dictionary> dict =
+      ToDictionary(CPDFDocumentFromFPDFDocument(signed_doc.get())
+                       ->GetOrParseIndirectObject(widget));
+  ASSERT_TRUE(dict);
+  RetainPtr<const CPDF_Dictionary> ap = dict->GetDictFor("AP");
+  ASSERT_TRUE(ap);
+  RetainPtr<const CPDF_Stream> box = ap->GetStreamFor("N");
+  ASSERT_TRUE(box);
+  EXPECT_TRUE(box->GetDict()->GetDictFor("Resources"));
 }
 
 TEST_F(EPDFSignatureEmbedderTest, CertifyThenRefuseSecondCertification) {
