@@ -327,6 +327,10 @@ component("pdfium") {
       "AppKit.framework",
       "CoreFoundation.framework",
     ]
+  } else if (is_apple) {
+    # EmbedPDF(apple-platforms): CoreFoundation on every Apple platform. AppKit
+    # is the Mac's alone.
+    frameworks = [ "CoreFoundation.framework" ]
   }
 
   if (pdf_is_complete_lib) {
