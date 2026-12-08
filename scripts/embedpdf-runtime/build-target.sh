@@ -30,6 +30,20 @@ if [[ "$TARGET" == linux-* ]]; then
   )
 fi
 
+# Android builds host tools too (nasm, for android-x64). On a Linux host they
+# build with //build's Linux sysroot for the host's CPU, which gn requires.
+if [[ "$TARGET" == android-* && "$(uname -s)" == Linux ]]; then
+  case "$(uname -m)" in
+    x86_64) HOST_CPU=x64 ;;
+    aarch64) HOST_CPU=arm64 ;;
+    *) HOST_CPU="$(uname -m)" ;;
+  esac
+  (
+    cd "$SOURCE_DIR"
+    build/linux/sysroot_scripts/install-sysroot.py "--arch=$HOST_CPU"
+  )
+fi
+
 OUT="$SOURCE_DIR/out/embedpdf-runtime/$TARGET"
 mkdir -p "$OUT"
 

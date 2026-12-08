@@ -15,15 +15,21 @@ It fails when:
   - a shared global matches no allowlist entry (upstream or we added one);
   - a global the allowlist marks thread-local is shared now (an EPDF_TLS lost
     in a merge).
-It warns when an entry matches nothing, so the list doesn't go stale.
+It warns when an entry matches nothing, so the list doesn't go stale. An
+entry that names platforms is expected only there: on another platform it still
+allows its globals, but isn't reported when it matches nothing. The platform is
+the library's own (its format, and on Android its note, on Apple its build
+version), in gn's names: `<os>` or `<os>-<cpu>`, with os linux, android, mac or
+ios (the simulator too) and cpu x64 or arm64.
 
 Run it on the unstripped library a native build writes, before packaging:
   check-globals.py out/embedpdf-runtime/<target>/libembedpdf.{so,dylib}
 On Android that is lib.unstripped/libembedpdf.so: the library next to it is
 stripped, and a library without a symbol table is refused.
 
-Allowlist lines are `<category> | <pattern> | <reason>`. The pattern is a glob
-(fnmatch) over demangled names. Categories:
+Allowlist lines are `<category> | <pattern> | <reason>`, or
+`<category> | <pattern> | <platforms> | <reason>` with comma-separated
+platforms. The pattern is a glob (fnmatch) over demangled names. Categories:
   thread-local  must stay thread-local
   atomic        an atomic, safe to share
   test-only     a switch only tests write
@@ -45,6 +51,7 @@ ALLOWLIST = os.path.join(SOURCE_DIR, 'scripts', 'embedpdf-runtime',
 OBJDUMP = os.path.join(SOURCE_DIR, 'third_party', 'llvm-build',
                        'Release+Asserts', 'bin', 'llvm-objdump')
 CATEGORIES = ('thread-local', 'atomic', 'test-only', 'set-once', 'third-party')
+PLATFORM = re.compile(r'^(linux|android|mac|ios)(-(x64|arm64))?$')
 
 SHARED_SECTIONS = ('.data', '.bss', '*COM*', '__DATA,__data', '__DATA,__bss',
                    '__DATA,__common')
@@ -93,7 +100,32 @@ def read_symbols(library):
   return shared, thread_local
 
 
+def read_platform(library):
+  """The library's platform as (os, cpu), each None when unknown."""
+  out = subprocess.run([OBJDUMP, '--section-headers', '--private-headers',
+                        library],
+                       check=True,
+                       capture_output=True,
+                       text=True,
+                       errors='replace').stdout
+  file_format = re.search(r'file format (.+)', out)
+  file_format = file_format.group(1) if file_format else ''
+  cpu = ('x64' if 'x86-64' in file_format else
+         'arm64' if 'aarch64' in file_format or 'arm64' in file_format else None)
+  if file_format.startswith('elf'):
+    os_name = 'android' if '.note.android.ident' in out else 'linux'
+  else:
+    platform = re.search(r'^\s*platform (\S+)', out, re.M)
+    os_name = {
+        'macos': 'mac',
+        'ios': 'ios',
+        'iossimulator': 'ios'
+    }.get(platform.group(1) if platform else '')
+  return os_name, cpu
+
+
 def read_allowlist():
+  """Entries as (category, pattern, platforms, reason); no platforms: all."""
   entries = []
   with open(ALLOWLIST, encoding='utf-8') as f:
     for number, line in enumerate(f, 1):
@@ -101,11 +133,24 @@ def read_allowlist():
       if not line or line.startswith('#'):
         continue
       fields = [field.strip() for field in line.split(' | ')]
-      if len(fields) != 3 or fields[0] not in CATEGORIES or not fields[2]:
+      platforms = ()
+      if len(fields) == 4:
+        platforms = tuple(p.strip() for p in fields.pop(2).split(','))
+      if (len(fields) != 3 or fields[0] not in CATEGORIES or not fields[2] or
+          not all(PLATFORM.match(p) for p in platforms)):
         sys.exit(f'{ALLOWLIST}:{number}: expected `<category> | <pattern> | '
-                 f'<reason>` with a category from {", ".join(CATEGORIES)}')
-      entries.append(tuple(fields))
+                 f'[<platforms> | ]<reason>` with a category from '
+                 f'{", ".join(CATEGORIES)} and platforms like linux, ios, '
+                 f'android-arm64')
+      entries.append((fields[0], fields[1], platforms, fields[2]))
   return entries
+
+
+def expected_on(entry, os_name, cpu):
+  """Whether the entry must match something in a library for this platform."""
+  platforms = entry[2]
+  return (not platforms or os_name is None or os_name in platforms or
+          f'{os_name}-{cpu}' in platforms)
 
 
 def main():
@@ -116,9 +161,11 @@ def main():
   args = parser.parse_args()
 
   shared, thread_local = read_symbols(args.library)
+  os_name, cpu = read_platform(args.library)
   entries = read_allowlist()
-  print(f'{args.library}: {len(shared)} shared writable globals, '
-        f'{len(thread_local)} thread-local')
+  print(f'{args.library} ({os_name or "unknown"}-{cpu or "unknown"}): '
+        f'{len(shared)} shared writable globals, {len(thread_local)} '
+        'thread-local')
 
   used = set()
   errors = []
@@ -133,9 +180,10 @@ def main():
     used.update(e for e in entries if fnmatch.fnmatchcase(name, e[1]))
 
   for entry in entries:
-    if entry not in used:
+    if entry not in used and expected_on(entry, os_name, cpu):
+      where = f' | {", ".join(entry[2])}' if entry[2] else ''
       print(f'warning: allowlist entry matches nothing: {entry[0]} | '
-            f'{entry[1]}')
+            f'{entry[1]}{where}')
   for error in errors:
     print(f'error: {error}')
   if errors:
