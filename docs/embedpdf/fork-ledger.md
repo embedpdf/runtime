@@ -691,7 +691,7 @@ the archive: the library is of its ABI by its ELF header, every LOAD segment is 
 it exports no JNI function (`Java_*`, `JNI_OnLoad`, `JNI_OnUnload`), and it needs only libc, libm,
 libdl and liblog; `run-target.sh` on each released archive: it links a C program at the archive's
 floor, and runs it in an iOS simulator (`ios-sim-arm64`) and in an Android emulator at that API
-level (`android-x64`).
+level (`android-x64`); both rows must run it (`EMBEDPDF_MUST_RUN`).
 **When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
 29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
 goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
@@ -702,12 +702,17 @@ ships it, with its headers, licences and build arguments (`package-target.sh`'s 
 manifest that lists them. It publishes to no registry and holds no package for a language or a
 registry (npm, NuGet, Maven, a Swift package): those are made where they are published, from the
 archives. Apple is the one exception in form: an app can't ship a bare dynamic library, so the
-release also holds `EmbedPDFRuntime.xcframework.zip`, made from the iOS archives without building
-again. At the zip's root is an XCFramework with a slice for iOS devices and one for the iOS
-simulator: each a framework named `EmbedPDFRuntime`, flat, with the install name
-`@rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime`, every C header of `public/` in one module, an
-`Info.plist` at the archive's floor and a privacy manifest. The simulator slice is signed ad hoc,
-the device slice is unsigned. The manifest lists the XCFramework under `xcframework` (url and
+release also holds `EmbedPDFRuntime.xcframework.zip`, made from the iOS and macOS archives without
+building again. At the zip's root is an XCFramework with a slice for iOS devices, one for the iOS
+simulator and one for macOS: each a framework named `EmbedPDFRuntime` with every C header of
+`public/` in one module, an `Info.plist` at the archive's floor and a privacy manifest. The iOS
+slices are flat, with the install name `@rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime`; the
+simulator slice is signed ad hoc, the device slice is unsigned. The macOS slice joins
+`darwin-arm64` and `darwin-x64` into one universal library, in the versioned layout (`Versions/A`,
+with symbolic links at the top, which the zip keeps), with the install name
+`@rpath/EmbedPDFRuntime.framework/Versions/A/EmbedPDFRuntime`, signed ad hoc. Its floor is the
+darwin archives' `mac_deployment_target`, set once in `target-args.sh` next to the phone floors.
+The manifest lists the XCFramework under `xcframework` (url and
 SHA-256), apart from `artifacts`. The bundle identifier, the version and the privacy declarations
 are set once, at the top of `package-xcframework.sh`.
 **Why.** Packages for languages and registries differ in layout, naming and versioning, and each is
@@ -716,21 +721,37 @@ library, and the checks on it stay here. Swift Package Manager takes a binary ta
 XCFramework (url and checksum, the zip's SHA-256), and Xcode takes it as a framework to drag in.
 App Store validation wants dot-separated integer versions and releases are named by commit, so the
 version is the commit's UTC date. Apple wants a privacy manifest in every third-party framework,
-giving a reason for each required-reason API it calls. `artifacts` keeps one key per target.
+giving a reason for each required-reason API it calls; it asks for the reasons on iOS, iPadOS,
+tvOS, visionOS and watchOS, not macOS, but the macOS library calls the same functions for the same
+ends, and its slice says so too. `mac_deployment_target` is also `//build`'s default: stating it
+changes no file `gn gen` writes for the darwin targets. A Windows library that imports only
+Windows' own DLLs needs no Visual C++ runtime installed next to the app. `artifacts` keeps one key
+per target.
 **Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
-`write-manifest.sh`, `run-target.sh`, `testing/tools/epdf_run_target.swift`, and the
-`xcframework`, `run` and `release` jobs of `release-libpdfium.yml`.
+`write-manifest.sh`, `run-target.sh`, `target-args.sh`, `testing/tools/epdf_run_target.c` and
+`epdf_run_target.swift`, and the `xcframework`, `run` and `release` jobs of
+`release-libpdfium.yml`.
 **Guarded by.** `package-xcframework.sh` in the `xcframework` job: the archives are of the
-checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor; each slice
-imports as one module from Objective-C, C, C++ and Swift, and its library calls no required-reason
-API the privacy manifest doesn't declare (Apple's C functions, the CoreFoundation and Foundation
-date and capacity keys, `CFPreferences…`, Objective-C); the simulator slice's signature verifies.
+checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor (each darwin
+library before they are joined, both of the same floor); each slice imports as one module from
+Objective-C, C, C++ and Swift (the macOS slice for arm64 and x86_64), and its library calls no
+required-reason API the privacy manifest doesn't declare (Apple's C functions, also as a libSystem
+variant such as `fstat$INODE64`, the CoreFoundation and Foundation date and capacity keys,
+`CFPreferences…`, Objective-C); the simulator and macOS slices' signatures verify.
 `run-target.sh` in the `run` job: a Swift program built against each slice at the archive's floor,
-with linker warnings fatal, run in the iOS simulators and linked for devices.
+with linker warnings fatal, run in the iOS simulators and on the Mac runner (x86_64 under Rosetta)
+and linked for devices; on macOS the C program runs against the slice too. In the Windows rows,
+before the C program is linked, the archive's DLL must be for the row's machine and import only
+kernel32, user32, gdi32, advapi32 and bcrypt, read with the `llvm-objdump` that comes with the
+runner's clang. The C program then runs if the machine's CPU, as `IsWow64Process2` gives it, is the
+row's: asked another way, an emulated process gets the emulated CPU. Every row but `ios-arm64` and
+`android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target fails the row.
 `write-manifest.sh` writes no manifest without the XCFramework.
 **When upstream touches this.** A new public header joins the module: the umbrella header lists
 every `public/*.h`. When packaging stops on a required-reason symbol, find the code that uses it
-and what for, and add the reason to the privacy manifest (review).
+and what for, and add the reason to the privacy manifest (review). When the Windows check stops on
+a new import, find what brings it in; a DLL that ships with every Windows the library supports can
+join the list (review).
 
 ## Elsewhere
 

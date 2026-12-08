@@ -102,15 +102,23 @@ All commands run from the fork's root.
 - **Android libraries** (`check-android-library.py`, before the archive is
   written): of their ABI, every LOAD segment aligned to 16 KB, no JNI function
   exported, and only libc, libm, libdl and liblog needed.
-- **XCFramework** (`package-xcframework.sh`), from the uploaded iOS archives:
-  each slice imports as one module from Objective-C, C, C++ and Swift, and
-  calls no required-reason API the privacy manifest doesn't declare.
-- **Phone libraries** (`run-target.sh`), from the uploaded archives: a C
-  program built against each at its floor, run in an iOS simulator
-  (`ios-sim-arm64`) and in an Android emulator at the floor's API level
-  (`android-x64`). `ios-arm64` and `android-arm64` are linked only. The iOS
-  rows also build a Swift program against their XCFramework slice, and run it
-  in the simulator.
+- **XCFramework** (`package-xcframework.sh`), from the uploaded iOS and macOS
+  archives: each slice imports as one module from Objective-C, C, C++ and
+  Swift (the macOS slice for arm64 and x86_64), and calls no required-reason
+  API the privacy manifest doesn't declare.
+- **Windows libraries** (`run-target.sh`, before the C program is linked):
+  each DLL is for its machine and imports only kernel32, user32, gdi32,
+  advapi32 and bcrypt, so an app that ships it needs no Visual C++ runtime
+  installed.
+- **App libraries** (`run-target.sh`), from the uploaded archives: a C
+  program built against each phone, Mac and Windows archive at its floor, run
+  in an iOS simulator (`ios-sim-arm64`), in an Android emulator at the floor's
+  API level (`android-x64`), on the Mac runner (`darwin-arm64`, and
+  `darwin-x64` under Rosetta) and on a Windows runner of each CPU.
+  `ios-arm64` and `android-arm64` are linked only; every other row must run
+  its program (`EMBEDPDF_MUST_RUN`), so a runner that can't run its target
+  fails. The iOS and macOS rows also build a Swift program against their
+  XCFramework slice and run it, and the macOS rows the C program too.
 
 **The override.** When a sync can't land before a release, set
 `upstream_gate_override_reason`. The release then publishes with a warning, and

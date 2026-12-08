@@ -280,9 +280,10 @@ jobs:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts/*.tar.gz
 
-  # The release's XCFramework, made from the two uploaded iOS archives without
-  # building again (package-xcframework.sh). It needs Xcode, so the job runs on
-  # a Mac runner. run uses it as an app would; the release publishes it.
+  # The release's XCFramework, made from the four uploaded Apple archives
+  # (iOS device, iOS simulator, and macOS on both CPUs) without building again
+  # (package-xcframework.sh). It needs Xcode, so the job runs on a Mac runner.
+  # run uses it as an app would; the release publishes it.
   xcframework:
     name: Package XCFramework
     needs: build
@@ -294,7 +295,7 @@ jobs:
           ref: ${{ inputs.ref || github.ref_name }}
       - uses: actions/download-artifact@v7
         with:
-          pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64}
+          pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64,darwin-arm64,darwin-x64}
           merge-multiple: true
           path: out/embedpdf-runtime-artifacts
       - name: Select Xcode
@@ -308,12 +309,16 @@ jobs:
           name: embedpdf-runtime-xcframework
           path: out/embedpdf-runtime-artifacts/EmbedPDFRuntime.xcframework.zip
 
-  # Uses each uploaded phone archive as an app would (run-target.sh): in an
-  # iOS simulator, and in an Android emulator at the archive's API level. The
-  # device archives are linked only. The iOS rows use the XCFramework the same
-  # way: a Swift program against their slice, run in the same simulators. On
-  # its own job, so a failed boot can be re-run without a build; the release
-  # waits for it.
+  # Uses each uploaded app archive as an app would (run-target.sh): in an iOS
+  # simulator, in an Android emulator at the archive's API level, on the Mac
+  # runner (darwin-x64 under Rosetta) and on a Windows runner of each CPU,
+  # once its DLL has passed the import check. The phone device archives are
+  # linked only. Every other row sets must-run (EMBEDPDF_MUST_RUN), so a
+  # runner that can't run its target fails the row. The iOS and macOS rows
+  # use the XCFramework the same way: a Swift program against their slice,
+  # and on macOS the C program too. The Mac rows boot nothing and take a few
+  # minutes. On its own job, so a failed boot can be re-run without a build;
+  # the release waits for it.
   run:
     name: Run ${{ matrix.target }}
     needs: [build, xcframework]
@@ -324,15 +329,26 @@ jobs:
       matrix:
         include:
           - { target: ios-arm64,        runner: macos-15, lane: mac-a }
-          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-b }
+          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-b, must-run: 1 }
           - { target: android-arm64,    runner: ubuntu-24.04 }
-          - { target: android-x64,      runner: ubuntu-24.04 }
+          - { target: android-x64,      runner: ubuntu-24.04, must-run: 1 }
+          - { target: darwin-arm64,     runner: macos-15, lane: mac-b, must-run: 1 }
+          - { target: darwin-x64,       runner: macos-15, lane: mac-a, must-run: 1 }
+          - { target: win32-x64,        runner: windows-2025, must-run: 1 }
+          - { target: win32-arm64,      runner: windows-11-arm, must-run: 1 }
     # Mac rows in two lanes, two rows at most in each (see the build job).
     concurrency:
       group: run-${{ github.run_id }}-${{ matrix.lane || matrix.target }}
     env:
       EMBEDPDF_BOOT_TIMEOUT: 600
+      EMBEDPDF_MUST_RUN: ${{ matrix.must-run || 0 }}
     steps:
+      # Files as committed: Git for Windows may write the test PDF, which has no
+      # text attribute, with CRLF line ends.
+      - name: Keep line ends
+        if: runner.os == 'Windows'
+        shell: bash
+        run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.ref_name }}
@@ -341,7 +357,7 @@ jobs:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts
       - uses: actions/download-artifact@v7
-        if: startsWith(matrix.target, 'ios-')
+        if: startsWith(matrix.target, 'ios-') || startsWith(matrix.target, 'darwin-')
         with:
           name: embedpdf-runtime-xcframework
           path: out/embedpdf-runtime-artifacts

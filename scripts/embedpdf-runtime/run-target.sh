@@ -2,18 +2,26 @@
 # Copyright 2026 CloudPDF LTD
 # SPDX-License-Identifier: Apache-2.0
 
-# Builds testing/tools/epdf_run_target.c against a phone target's packaged
-# archive, as an app would, for the oldest system the archive was built for
-# (its args.gn), and runs it where this host can:
+# Builds testing/tools/epdf_run_target.c against a target's packaged archive,
+# as an app would, for the oldest system the archive was built for (its
+# args.gn), and runs it where this host can:
 #   ios-sim-arm64   in a new iOS simulator (macOS);
 #   android-x64     on a new Android emulator at that API level (Linux, KVM),
 #                   or on the device ANDROID_SERIAL names;
-#   ios-arm64, android-arm64   linked only.
+#   darwin-arm64    on this Mac, if it has Apple silicon;
+#   darwin-x64      on this Mac: on Intel, or under Rosetta on Apple silicon;
+#   win32-x64, win32-arm64   on this Windows machine, if it has the target's
+#                   CPU, built with its clang and Visual C++ libraries, once
+#                   the archive's DLL has passed check_windows_dll;
+#   ios-arm64, android-arm64, and the others where they can't run: linked only,
+#                   or a failure with EMBEDPDF_MUST_RUN=1.
 #
 # When EmbedPDFRuntime.xcframework.zip of package-xcframework.sh is in
-# PDF_RUNTIME_ARTIFACT_DIR too, ios-* use it the same way:
-# testing/tools/epdf_run_target.swift is built against the target's slice, and
-# runs in each simulator after the C program.
+# PDF_RUNTIME_ARTIFACT_DIR too, it is used the same way:
+#   ios-*       testing/tools/epdf_run_target.swift is built against the
+#               target's slice, and runs in each simulator after the C program;
+#   darwin-*    the C program and the Swift program are built against the
+#               macOS slice, and run after the C program.
 #
 # Usage: run-target.sh <target> [<archive>]
 #   <archive> defaults to the one libembedpdf-runtime-<target>-*.tar.gz in
@@ -31,6 +39,11 @@
 #   ANDROID_NDK_ROOT       the NDK to build with; default: the checkout's.
 #   EMBEDPDF_BOOT_TIMEOUT  seconds a simulator or emulator gets to boot
 #                          (default 600).
+#   EMBEDPDF_MUST_RUN      default "0". Set "1" where the program must run, as
+#                          on a runner chosen to run the target: a target this
+#                          host can only link then fails, with the reason. A
+#                          missing simulator runtime, Android SDK, KVM or
+#                          emulator fails either way.
 
 set -euo pipefail
 
@@ -39,19 +52,22 @@ TARGET="${1:-}"
 ARCHIVE="${2:-}"
 ARTIFACT_DIR="${PDF_RUNTIME_ARTIFACT_DIR:-$SOURCE_DIR/out/embedpdf-runtime-artifacts}"
 BOOT_TIMEOUT="${EMBEDPDF_BOOT_TIMEOUT:-600}"
+MUST_RUN="${EMBEDPDF_MUST_RUN:-0}"
 PROGRAM_SOURCE="$SOURCE_DIR/testing/tools/epdf_run_target.c"
 SWIFT_SOURCE="$SOURCE_DIR/testing/tools/epdf_run_target.swift"
 XCFRAMEWORK_ZIP="$ARTIFACT_DIR/EmbedPDFRuntime.xcframework.zip"
 PDF="$SOURCE_DIR/testing/resources/hello_world.pdf"
 EXPECTED_TEXT="Hello, world!"
 
-case "$TARGET" in
-  ios-arm64 | ios-sim-arm64 | android-arm64 | android-x64) ;;
-  *)
-    echo "usage: $0 <ios-arm64|ios-sim-arm64|android-arm64|android-x64> [<archive>]" >&2
-    exit 1
-    ;;
-esac
+TARGETS="ios-arm64 ios-sim-arm64 android-arm64 android-x64 darwin-arm64 darwin-x64 win32-x64 win32-arm64"
+if [[ " $TARGETS " != *" $TARGET "* || -z "$TARGET" ]]; then
+  echo "usage: $0 <$(tr ' ' '|' <<<"$TARGETS")> [<archive>]" >&2
+  exit 1
+fi
+if [[ "$MUST_RUN" != 0 && "$MUST_RUN" != 1 ]]; then
+  echo "EMBEDPDF_MUST_RUN is 0 or 1, not '$MUST_RUN'" >&2
+  exit 1
+fi
 
 if [[ -z "$ARCHIVE" ]]; then
   shopt -s nullglob
@@ -71,10 +87,17 @@ mkdir -p "$PACKAGE"
 tar -xzf "$ARCHIVE" -C "$PACKAGE"
 echo "archive: $ARCHIVE"
 
-# The program sits next to lib/, as in an app bundle.
+# The program sits next to lib/, as in an app bundle. On Windows it sits next
+# to the library in bin/, where Windows looks first, and links with the import
+# library.
 PROGRAM="$PACKAGE/epdf_run_target"
+LIBRARY=(-L "$PACKAGE/lib" -lembedpdf)
+if [[ "$TARGET" == win32-* ]]; then
+  PROGRAM="$PACKAGE/bin/epdf_run_target.exe"
+  LIBRARY=("$PACKAGE/lib/embedpdf.dll.lib")
+fi
 CFLAGS=(-std=c11 -O1 -Wall -I "$PACKAGE/include" "$PROGRAM_SOURCE"
-  -L "$PACKAGE/lib" -lembedpdf -o "$PROGRAM")
+  "${LIBRARY[@]}" -o "$PROGRAM")
 
 # A gn argument of the archive's args.gn, without quotes.
 archive_arg() {
@@ -105,6 +128,16 @@ with_timeout() {
   return "$status"
 }
 
+# The program is linked and this host can't run it, for the reason $1: linked
+# only, or a failure with EMBEDPDF_MUST_RUN=1.
+linked_only() {
+  if [[ "$MUST_RUN" == 1 ]]; then
+    echo "$TARGET must run (EMBEDPDF_MUST_RUN=1), but $1" >&2
+    return 1
+  fi
+  echo "$TARGET linked only: $1"
+}
+
 run_ios() {
   local floor
   floor="$(archive_arg ios_deployment_target)"
@@ -127,6 +160,7 @@ run_ios() {
     echo "no $(basename "$XCFRAMEWORK_ZIP") in $ARTIFACT_DIR: the archive only"
   fi
   if [[ "$TARGET" == ios-arm64 ]]; then
+    linked_only "run-target.sh runs nothing on an iOS device"
     return 0
   fi
 
@@ -183,50 +217,234 @@ for r in runtimes:
   echo "ran on iOS ${ran[*]}"
 }
 
-# Builds testing/tools/epdf_run_target.swift ($3) against the target's slice
-# of EmbedPDFRuntime.xcframework.zip, for the SDK $1 and the triple $2. The
-# framework is copied to Frameworks/ next to the program, as in an app.
-build_swift() {
-  local sdk="$1" triple="$2" program="$3"
+# Unzips EmbedPDFRuntime.xcframework.zip and sets FRAMEWORK to the target's
+# EmbedPDFRuntime.framework in it, which must be of the archive's commit.
+FRAMEWORK=""
+unzip_framework() {
   local unzipped="$WORK/xcframework"
-  mkdir -p "$unzipped" "$(dirname "$program")/Frameworks"
+  mkdir -p "$unzipped"
   unzip -q "$XCFRAMEWORK_ZIP" -d "$unzipped"
   local xcframework="$unzipped/EmbedPDFRuntime.xcframework"
-  local variant=""
-  if [[ "$TARGET" == ios-sim-* ]]; then
-    variant=simulator
-  fi
+  local platform=ios variant="" arch=arm64
+  case "$TARGET" in
+    ios-sim-*) variant=simulator ;;
+    darwin-arm64) platform=macos ;;
+    darwin-x64) platform=macos arch=x86_64 ;;
+  esac
   local slice
   slice="$(python3 -c '
 import plistlib, sys
-with open(sys.argv[1], "rb") as f:
+path, platform, variant, arch = sys.argv[1:]
+with open(path, "rb") as f:
   libraries = plistlib.load(f)["AvailableLibraries"]
 for library in libraries:
-  if (library["SupportedPlatform"] == "ios" and
-      library.get("SupportedPlatformVariant", "") == sys.argv[2] and
-      "arm64" in library["SupportedArchitectures"]):
+  if (library["SupportedPlatform"] == platform and
+      library.get("SupportedPlatformVariant", "") == variant and
+      arch in library["SupportedArchitectures"]):
     print(library["LibraryIdentifier"])
     break
 else:
-  sys.exit("no arm64 iOS %s slice in %s" % (sys.argv[2] or "device", sys.argv[1]))
-' "$xcframework/Info.plist" "$variant")"
-  local framework="$xcframework/$slice/EmbedPDFRuntime.framework"
+  sys.exit("no %s %s slice for %s in %s" % (platform, variant or "device", arch, path))
+' "$xcframework/Info.plist" "$platform" "$variant" "$arch")"
+  FRAMEWORK="$xcframework/$slice/EmbedPDFRuntime.framework"
 
-  # The XCFramework must be of the archive's commit.
-  local commit built
-  commit="$(plutil -extract EmbedPDFRuntimeCommit raw "$framework/Info.plist")"
+  # The package must be of the archive's commit. A macOS framework keeps its
+  # Info.plist in Resources/.
+  local info="$FRAMEWORK/Info.plist" commit built
+  if [[ "$platform" == macos ]]; then
+    info="$FRAMEWORK/Resources/Info.plist"
+  fi
+  commit="$(plutil -extract EmbedPDFRuntimeCommit raw "$info")"
   built="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
     "$PACKAGE/BUILD-METADATA.json")"
   if [[ "$commit" != "$built" ]]; then
     echo "$(basename "$XCFRAMEWORK_ZIP") is of $commit, the archive of $built" >&2
     return 1
   fi
+}
 
-  cp -R "$framework" "$(dirname "$program")/Frameworks/"
-  xcrun --sdk "$sdk" swiftc -target "$triple" -F "$xcframework/$slice" \
+# Builds testing/tools/epdf_run_target.swift ($3) against the target's slice
+# of EmbedPDFRuntime.xcframework.zip, for the SDK $1 and the triple $2. The
+# framework is copied to Frameworks/ next to the program, as in an app.
+build_swift() {
+  local sdk="$1" triple="$2" program="$3"
+  if [[ -z "$FRAMEWORK" ]]; then
+    unzip_framework
+  fi
+  local slice_dir
+  slice_dir="$(dirname "$FRAMEWORK")"
+  mkdir -p "$(dirname "$program")/Frameworks"
+  cp -R "$FRAMEWORK" "$(dirname "$program")/Frameworks/"
+  xcrun --sdk "$sdk" swiftc -target "$triple" -F "$slice_dir" \
     -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -fatal_warnings \
     -o "$program" "$SWIFT_SOURCE"
-  echo "linked $(basename "$program") for $triple against $(basename "$XCFRAMEWORK_ZIP") ($slice)"
+  echo "linked $(basename "$program") for $triple against $(basename "$XCFRAMEWORK_ZIP") ($(basename "$slice_dir"))"
+}
+
+run_macos() {
+  local floor arch
+  floor="$(archive_arg mac_deployment_target)"
+  case "$TARGET" in
+    darwin-arm64) arch=arm64 ;;
+    darwin-x64) arch=x86_64 ;;
+  esac
+  local triple="$arch-apple-macos$floor"
+  # -fatal_warnings: the linker warns when the library needs a newer macOS
+  # than the floor.
+  xcrun --sdk macosx clang -target "$triple" "${CFLAGS[@]}" \
+    -Wl,-rpath,@executable_path/lib -Wl,-fatal_warnings
+  echo "linked for $triple"
+  local programs=("$PROGRAM")
+  if [[ -f "$XCFRAMEWORK_ZIP" ]]; then
+    # Both programs next to Frameworks/, as in an app.
+    local app="$WORK/app"
+    build_swift macosx "$triple" "$app/epdf_run_target_swift"
+    xcrun --sdk macosx clang -target "$triple" -std=c11 -O1 -Wall \
+      -I "$FRAMEWORK/Headers" "$PROGRAM_SOURCE" -F "$(dirname "$FRAMEWORK")" \
+      -framework EmbedPDFRuntime -Wl,-rpath,@executable_path/Frameworks \
+      -Wl,-fatal_warnings -o "$app/epdf_run_target"
+    echo "linked epdf_run_target for $triple against $(basename "$XCFRAMEWORK_ZIP")"
+    programs+=("$app/epdf_run_target" "$app/epdf_run_target_swift")
+  else
+    echo "no $(basename "$XCFRAMEWORK_ZIP") in $ARTIFACT_DIR: the archive only"
+  fi
+
+  # An x86_64 program runs on an Intel Mac, and under Rosetta on Apple
+  # silicon; an arm64 one on Apple silicon only.
+  local translate=""
+  if [[ "$arch" != "$(uname -m)" ]]; then
+    if [[ "$arch" == x86_64 ]] && arch -x86_64 /usr/bin/true 2>/dev/null; then
+      translate=1
+      echo "running under Rosetta"
+    else
+      linked_only "this $(uname -m) Mac has no way to run $arch"
+      return 0
+    fi
+  fi
+  local program
+  for program in "${programs[@]}"; do
+    if [[ -n "$translate" ]]; then
+      arch -x86_64 "$program" "$PDF" "$EXPECTED_TEXT"
+    else
+      "$program" "$PDF" "$EXPECTED_TEXT"
+    fi
+  done
+}
+
+# A path as a Windows program takes it (D:/a/...) under Git Bash; unchanged
+# elsewhere.
+native_path() {
+  if command -v cygpath >/dev/null; then
+    cygpath -m "$1"
+  else
+    printf '%s\n' "$1"
+  fi
+}
+
+# The DLLs a Windows library may import: Windows' own. A library that imports
+# another, such as the Visual C++ runtime's, needs it installed next to every
+# app that ships the library.
+WINDOWS_IMPORTS="advapi32.dll bcrypt.dll gdi32.dll kernel32.dll user32.dll"
+
+# The archive's DLL must be for the machine $1 (llvm-objdump's name for it)
+# and import nothing but WINDOWS_IMPORTS. It is read with the llvm-objdump
+# that comes with the clang on PATH.
+check_windows_dll() {
+  local machine="$1" dll="$PACKAGE/bin/embedpdf.dll" clang objdump
+  if ! clang="$(command -v clang)"; then
+    echo "$TARGET needs clang on PATH" >&2
+    return 1
+  fi
+  objdump="$(dirname "$clang")/llvm-objdump"
+  if [[ ! -x "$objdump" && ! -x "$objdump.exe" ]]; then
+    echo "no llvm-objdump next to $clang: the check of embedpdf.dll's machine and" \
+      "imports needs it" >&2
+    return 1
+  fi
+  local architecture
+  architecture="$("$objdump" -f "$dll" | tr -d '\r' | awk '$1 == "architecture:" { print $2 }')"
+  if [[ "$architecture" != "$machine" ]]; then
+    echo "$dll is for '$architecture', not $machine ($TARGET)" >&2
+    return 1
+  fi
+  local imports import others=""
+  imports="$("$objdump" -p "$dll" | tr -d '\r' |
+    awk '$1 == "DLL" && $2 == "Name:" { print tolower($3) }' | LC_ALL=C sort -u)"
+  while read -r import; do
+    if [[ " $WINDOWS_IMPORTS " != *" $import "* ]]; then
+      others+=" $import"
+    fi
+  done <<<"$imports"
+  if [[ -n "$others" ]]; then
+    echo "$dll imports$others. It may import only $WINDOWS_IMPORTS, so that an" \
+      "app that ships it needs no Visual C++ runtime installed" >&2
+    return 1
+  fi
+  echo "embedpdf.dll: $architecture, imports $(paste -sd' ' - <<<"$imports"): no" \
+    "Visual C++ runtime to install"
+}
+
+# This Windows machine's own CPU: the IMAGE_FILE_MACHINE value IsWow64Process2
+# gives for the host, in hex. A process under emulation is told the emulated
+# CPU, by GetNativeSystemInfo too, and so by Windows PowerShell's
+# OSArchitecture: on the Arm64 runner that said X64. IsWow64Process2 gives
+# the host's, whatever this shell and PowerShell run as. The script holds no
+# double quote, which the Windows command line would take apart ([char]34 is
+# one), and Git Bash is told to leave it as it is.
+native_machine() {
+  local script
+  script="$(tr '\n' ' ' <<'EOF'
+$ErrorActionPreference = 'Stop';
+Add-Type -Namespace EmbedPDF -Name Machine -MemberDefinition ('[DllImport({0}kernel32.dll{0})]
+  public static extern bool IsWow64Process2(IntPtr process, out ushort processMachine,
+  out ushort nativeMachine);' -f [char]34);
+[UInt16]$process = 0;
+[UInt16]$native = 0;
+if (-not [EmbedPDF.Machine]::IsWow64Process2(
+    [System.Diagnostics.Process]::GetCurrentProcess().Handle, [ref]$process, [ref]$native)) {
+  exit 1
+};
+'{0:X4}' -f $native
+EOF
+)"
+  MSYS2_ARG_CONV_EXCL='*' powershell.exe -NoProfile -NonInteractive -Command "$script" |
+    tr -d '\r'
+}
+
+# The name of an IMAGE_FILE_MACHINE value in hex.
+machine_name() {
+  case "$1" in
+    8664) echo x64 ;;
+    AA64) echo Arm64 ;;
+    014C) echo x86 ;;
+    *) echo "machine 0x$1" ;;
+  esac
+}
+
+run_windows() {
+  local triple machine cpu
+  case "$TARGET" in
+    win32-x64) triple=x86_64-pc-windows-msvc machine=x86_64 cpu=8664 ;;
+    win32-arm64) triple=aarch64-pc-windows-msvc machine=aarch64 cpu=AA64 ;;
+  esac
+  check_windows_dll "$machine"
+  if ! command -v cygpath >/dev/null; then
+    echo "$TARGET builds with the Visual C++ libraries: run it on Windows, in Git Bash" >&2
+    return 1
+  fi
+  clang --target="$triple" -D_CRT_SECURE_NO_WARNINGS "${CFLAGS[@]}"
+  echo "linked for $triple with $(clang --version | head -n 1)"
+  local native
+  if ! native="$(native_machine)" || [[ ! "$native" =~ ^[0-9A-F]{4}$ ]]; then
+    echo "powershell.exe gave no CPU for this machine (IsWow64Process2): '$native'" >&2
+    return 1
+  fi
+  echo "this machine's CPU: $(machine_name "$native") (IsWow64Process2: $native)"
+  if [[ "$native" == "$cpu" ]]; then
+    "$PROGRAM" "$(native_path "$PDF")" "$EXPECTED_TEXT"
+  else
+    linked_only "this machine's CPU is $(machine_name "$native"), not $(machine_name "$cpu")"
+  fi
 }
 
 remove_simulators() {
@@ -271,6 +489,7 @@ run_android() {
     -llog -lm -ldl -Wl,--no-allow-shlib-undefined -Wl,--fatal-warnings
   echo "linked for $abi-linux-android$floor with ${cc[*]}"
   if [[ "$TARGET" == android-arm64 ]]; then
+    linked_only "run-target.sh runs nothing on an arm64 Android device"
     return 0
   fi
 
@@ -405,5 +624,7 @@ trap cleanup EXIT
 case "$TARGET" in
   ios-*) run_ios ;;
   android-*) run_android ;;
+  darwin-*) run_macos ;;
+  win32-*) run_windows ;;
 esac
 echo "run-target: $TARGET ok"
