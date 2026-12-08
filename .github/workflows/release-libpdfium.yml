@@ -280,13 +280,43 @@ jobs:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts/*.tar.gz
 
+  # The release's XCFramework, made from the two uploaded iOS archives without
+  # building again (package-xcframework.sh). It needs Xcode, so the job runs on
+  # a Mac runner. run uses it as an app would; the release publishes it.
+  xcframework:
+    name: Package XCFramework
+    needs: build
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+      - uses: actions/download-artifact@v7
+        with:
+          pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64}
+          merge-multiple: true
+          path: out/embedpdf-runtime-artifacts
+      - name: Select Xcode
+        shell: bash
+        run: sudo xcode-select -s "/Applications/Xcode_26.0.app"
+      - name: Package XCFramework
+        shell: bash
+        run: scripts/embedpdf-runtime/package-xcframework.sh
+      - uses: actions/upload-artifact@v6
+        with:
+          name: embedpdf-runtime-xcframework
+          path: out/embedpdf-runtime-artifacts/EmbedPDFRuntime.xcframework.zip
+
   # Uses each uploaded phone archive as an app would (run-target.sh): in an
   # iOS simulator, and in an Android emulator at the archive's API level. The
-  # device archives are linked only. On its own job, so a failed boot can be
-  # re-run without a build; the release waits for it.
+  # device archives are linked only. The iOS rows use the XCFramework the same
+  # way: a Swift program against their slice, run in the same simulators. On
+  # its own job, so a failed boot can be re-run without a build; the release
+  # waits for it.
   run:
     name: Run ${{ matrix.target }}
-    needs: build
+    needs: [build, xcframework]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -309,6 +339,11 @@ jobs:
       - uses: actions/download-artifact@v7
         with:
           name: libembedpdf-runtime-${{ matrix.target }}
+          path: out/embedpdf-runtime-artifacts
+      - uses: actions/download-artifact@v7
+        if: startsWith(matrix.target, 'ios-')
+        with:
+          name: embedpdf-runtime-xcframework
           path: out/embedpdf-runtime-artifacts
       - name: Select Xcode
         if: runner.os == 'macOS'
@@ -336,7 +371,7 @@ jobs:
   release:
     name: Publish release
     runs-on: ubuntu-24.04
-    needs: [upstream-gate, tsan-soak, source-tests, build, run]
+    needs: [upstream-gate, tsan-soak, source-tests, build, xcframework, run]
     if: github.event_name == 'workflow_dispatch' && inputs.release == true
     permissions:
       contents: write
@@ -351,7 +386,8 @@ jobs:
         shell: bash
         run: |
           mkdir -p out/embedpdf-runtime-artifacts
-          find artifacts -name '*.tar.gz' -exec cp {} out/embedpdf-runtime-artifacts/ \;
+          find artifacts \( -name '*.tar.gz' -o -name 'EmbedPDFRuntime.xcframework.zip' \) \
+            -exec cp {} out/embedpdf-runtime-artifacts/ \;
       # The built ref's commit, which can differ from the commit the workflow
       # was dispatched from.
       - name: Name the release

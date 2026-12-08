@@ -99,10 +99,18 @@ All commands run from the fork's root.
 - **Writable globals** on the linux-x64 library and the four phone libraries
   (`check-globals.py`).
 - **ThreadSanitizer soak** (`pdfium-tsan-thread-soak.yml`).
+- **Android libraries** (`check-android-library.py`, before the archive is
+  written): of their ABI, every LOAD segment aligned to 16 KB, no JNI function
+  exported, and only libc, libm, libdl and liblog needed.
+- **XCFramework** (`package-xcframework.sh`), from the uploaded iOS archives:
+  each slice imports as one module from Objective-C, C, C++ and Swift, and
+  calls no required-reason API the privacy manifest doesn't declare.
 - **Phone libraries** (`run-target.sh`), from the uploaded archives: a C
   program built against each at its floor, run in an iOS simulator
   (`ios-sim-arm64`) and in an Android emulator at the floor's API level
-  (`android-x64`). `ios-arm64` and `android-arm64` are linked only.
+  (`android-x64`). `ios-arm64` and `android-arm64` are linked only. The iOS
+  rows also build a Swift program against their XCFramework slice, and run it
+  in the simulator.
 
 **The override.** When a sync can't land before a release, set
 `upstream_gate_override_reason`. The release then publishes with a warning, and
