@@ -97,3 +97,12 @@ third-party | fast_float::detail::rounds_to_nearest()::fmin | fast_float: a vola
 third-party | __dso_handle | The C runtime (ELF): this library's handle for atexit, set when it loads.
 third-party | DW.ref.__gxx_personality_v0 | The C++ runtime (ELF): the exception personality's address, set when the library loads.
 third-party | completed.0 | The C runtime (ELF, crtstuff): set once, when the library's destructors run at unload.
+third-party | libunwind::DwarfFDECache<*>::* | libunwind (Android): the unwinder's FDE cache, read and written under its own RWMutex (_lock).
+third-party | libunwind::LocalAddressSpace::sThisAddressSpace | libunwind (Android): an object without state, set up when the library loads.
+third-party | unw_local_addr_space | libunwind (Android): the address of sThisAddressSpace, set when the library loads.
+third-party | g_once | NDK cpu_features (Android arm64, behind zlib's CPU check): the pthread_once flag of its detection.
+third-party | g_inited | NDK cpu_features: written under g_once. Its other writer, android_setCpu, has no caller.
+third-party | g_cpuFeatures | NDK cpu_features: detected once, under g_once.
+third-party | g_cpuCount | NDK cpu_features: counted once, under g_once.
+third-party | __aarch64_have_lse_atomics | compiler-rt (Android arm64): whether the CPU has LSE atomics, set by a constructor when the library loads.
+third-party | __aarch64_cpu_features | compiler-rt (Android arm64): the CPU's features, set by a constructor when the library loads; a later call finds them set and returns.

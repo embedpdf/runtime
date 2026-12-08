@@ -613,14 +613,24 @@ rendering: keep the hooks.
 ## Build
 
 ### runtime-exports
-**Rule.** `FPDF_EXPORT` exports the public API in every build, not only in component builds.
+**Rule.** `FPDF_EXPORT` exports the public API in every build, not only in component builds. The
+iOS and Android libraries export that API and nothing else.
 **Why.** The runtime ships PDFium as one library (native shared libraries and wasm) built without
-`COMPONENT_BUILD`, and its `FPDF*` and `EPDF*` functions must stay exported.
-**Where.** `public/fpdfview.h`, the `FPDF_EXPORT` block.
+`COMPONENT_BUILD`, and its `FPDF*` and `EPDF*` functions must stay exported. An app loads a phone
+library next to its own C++ library and often its own FreeType; whatever else the library exports
+(FreeType's `FT_*`, the C++ library, the unwinder, compiler helpers) can clash with them.
+**Where.** `public/fpdfview.h`, the `FPDF_EXPORT` block. For iOS and Android, the
+`embedpdf_c_api_exports` config in `patches/embedpdf-runtime/shared-library.patch` and the lists in
+`patches/embedpdf-runtime/exports/`, which name the API by its prefixes (`FPDF`, `EPDF`, `FORM_`,
+`FSDK_`). On Android the config replaces `//build`'s default, which exports `JNI_OnLoad` alone. The
+desktop and wasm libraries don't use the lists.
 **Guarded by.** The runtime build and packaging (`scripts/embedpdf-runtime/`, the
-`release-libpdfium.yml` workflow).
+`release-libpdfium.yml` workflow). For iOS and Android, `check-exports.py`, which
+`package-target.sh` runs: the library's exports must equal the functions `public/*.h` declares for
+that build.
 **When upstream touches this.** Keep `FPDF_EXPORT` defined to the export attribute outside
-component builds; don't bring back the empty `#else` branch.
+component builds; don't bring back the empty `#else` branch. A public function with a new prefix
+needs the prefix in both lists; `check-exports.py` names the function until it has one.
 
 ### apple-platforms
 **Rule.** What upstream builds for the Mac alone, and PDFium's code asks for on every Apple
@@ -649,6 +659,33 @@ longer declares that argument.
 **Guarded by.** None yet: no fork workflow runs `gn gen` for Android or iOS.
 **When upstream touches this.** When the standalone DEPS fetches expat, drop the gate. When
 upstream fixes `:skia_opts`'s Android block or the certificate check, take theirs.
+
+### mobile-targets
+**Rule.** The iOS and Android libraries (`ios-arm64`, `ios-sim-arm64`, `android-arm64`,
+`android-x64`) are shared libraries with Chromium's C++ library linked in, like the desktop ones.
+They are built for iOS 17 and Android 10 (API level 29) and later, and each of those floors is set
+once, in `target-args.sh`. The Android libraries keep `//build`'s 16 KB page alignment and build
+on a Linux host only, as `//build` asserts. iOS builds with `use_blink=true` and applies
+`mac/build.patch` and `ios/build.patch` to `build/`.
+**Why.** An app gets one library with a C API and no C++ library to match. API level 29 is
+Chromium's own floor (`default_min_sdk_version`) and the first with native thread-local storage,
+which the thread-local globals use. Arm64 devices from Android 15 on can run with 16 KB pages.
+iOS 17 is our own choice, below `//build`'s default: no app has asked for an older iOS, and a
+floor can be lowered later without breaking an app, but not raised.
+`use_blink`: PDFium decodes JPEG with libjpeg_turbo, whose `BUILD.gn` asserts `use_blink`, and
+`//build` turns it off for iOS. Besides that, the arg only adds `-Wno-deprecated-declarations` and
+picks the test bundles' ICU data file: the library is byte-identical either way. `mac/build.patch`:
+its header padding lets packaging rewrite the install name; its other hunk (libc++abi hidden)
+changes no byte of the iOS library. `ios/build.patch` takes `{{framework_dirs}}` out of the swift
+tool's command: build commit 1bfb3b1e2 put it there for a `gn` change the pinned `gn` doesn't
+have, and no iOS `gn gen` runs with it.
+**Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `package-target.sh`,
+`patches/embedpdf-runtime/ios/build.patch` (made against `build/` with `mac/build.patch` applied).
+**Guarded by.** `scripts/embedpdf-runtime/tests/target-args.test.sh`, which holds every target's
+gn args, floors included; `check-exports.py` and `check-globals.py` on the built libraries.
+**When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
+29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
+goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
 
 ## Elsewhere
 

@@ -19,6 +19,8 @@ It warns when an entry matches nothing, so the list doesn't go stale.
 
 Run it on the unstripped library a native build writes, before packaging:
   check-globals.py out/embedpdf-runtime/<target>/libembedpdf.{so,dylib}
+On Android that is lib.unstripped/libembedpdf.so: the library next to it is
+stripped, and a library without a symbol table is refused.
 
 Allowlist lines are `<category> | <pattern> | <reason>`. The pattern is a glob
 (fnmatch) over demangled names. Categories:
@@ -71,6 +73,9 @@ def read_symbols(library):
                        capture_output=True,
                        text=True,
                        errors='replace').stdout
+  if not out.partition('SYMBOL TABLE:')[2].strip():
+    sys.exit(f'{library}: no symbol table. It is stripped; check the '
+             'unstripped library (on Android, lib.unstripped/).')
   macho = '__DATA,' in out
   shared, thread_local = set(), set()
   for line in out.splitlines():
