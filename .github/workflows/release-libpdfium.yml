@@ -135,36 +135,34 @@ jobs:
           if-no-files-found: ignore
 
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.target }}${{ matrix.then && format(' and {0}', matrix.then) || '' }}
     needs: source-tests
     runs-on: ${{ matrix.runner }}
-    # The slowest row takes about 13 minutes.
+    # The slowest rows, the two Mac ones, take about 14 minutes.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
+        # The Apple targets build in two Mac rows of two targets each: `target`,
+        # then `then`, one after the other in one checkout. GitHub cancels some
+        # Mac jobs before they start, for want of a runner, so a run asks for
+        # three Mac jobs: these two and apple. The two targets of a row share a
+        # target OS, so the first target's dependency sync serves the second
+        # (ensure-deps.sh), and apply-patches.sh takes every runtime patch off
+        # before it applies a target's. The second target builds when the first
+        # failed too, and the row then fails.
         include:
           - { target: linux-x64,        runner: ubuntu-24.04 }
           - { target: linux-arm64,      runner: ubuntu-24.04 }
           - { target: linuxmusl-x64,    runner: ubuntu-24.04 }
           - { target: linuxmusl-arm64,  runner: ubuntu-24.04 }
           - { target: wasm32,           runner: ubuntu-24.04 }
-          - { target: darwin-arm64,     runner: macos-15, lane: mac-a }
-          - { target: darwin-x64,       runner: macos-15, lane: mac-b }
+          - { target: darwin-arm64,     runner: macos-15, then: darwin-x64 }
           - { target: win32-x64,        runner: windows-2022 }
           - { target: win32-arm64,      runner: windows-2022 }
-          - { target: ios-arm64,        runner: macos-15, lane: mac-b }
-          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-a }
+          - { target: ios-arm64,        runner: macos-15, then: ios-sim-arm64 }
           - { target: android-arm64,    runner: ubuntu-24.04 }
           - { target: android-x64,      runner: ubuntu-24.04 }
-    # Two Mac jobs at a time. GitHub cancels a job that no Mac runner has taken
-    # within 15 minutes, and when runners come slowly, four asked at once do not
-    # all get one in time. Each Mac row above names one of two lanes. A lane is
-    # a concurrency group: it runs one job and holds the next as pending until
-    # the first has ended. A lane takes two rows at most: a third would cancel
-    # the pending one. Every other row is a group of its own.
-    concurrency:
-      group: build-${{ github.run_id }}-${{ matrix.lane || matrix.target }}
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: 0
       EMSDK_VERSION: 3.1.72
@@ -255,6 +253,7 @@ jobs:
           # newest one it does have (patches/embedpdf-runtime/win/build.patch).
           "EMBEDPDF_WIN_SDK_VERSION=$($sdk.Name)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
       - name: Build target
+        id: build
         shell: bash
         run: scripts/embedpdf-runtime/build-target.sh "${{ matrix.target }}"
       # The native server runs this target on several threads in one process.
@@ -275,20 +274,58 @@ jobs:
       - name: Package target
         shell: bash
         run: scripts/embedpdf-runtime/package-target.sh "${{ matrix.target }}"
+      # overwrite: a re-run of a Mac row builds and uploads both targets again.
       - uses: actions/upload-artifact@v6
         with:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts/*.tar.gz
+          overwrite: true
+      # A Mac row's second target, with the steps and checks the first got.
+      # It builds once the first target's build has run, whatever its result.
+      - name: Build ${{ matrix.then || 'the second target (Mac rows)' }}
+        id: build-then
+        if: ${{ !cancelled() && matrix.then && steps.build.outcome != 'skipped' }}
+        shell: bash
+        run: scripts/embedpdf-runtime/build-target.sh "${{ matrix.then }}"
+      - name: Check writable globals (iOS, ${{ matrix.then || 'the second target' }})
+        id: globals-then
+        if: ${{ !cancelled() && steps.build-then.outcome == 'success' && startsWith(matrix.then, 'ios-') }}
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/check-globals.py "out/embedpdf-runtime/${{ matrix.then }}/libembedpdf.dylib"
+      - name: Package ${{ matrix.then || 'the second target (Mac rows)' }}
+        id: package-then
+        if: ${{ !cancelled() && steps.build-then.outcome == 'success' && steps.globals-then.outcome != 'failure' }}
+        shell: bash
+        run: scripts/embedpdf-runtime/package-target.sh "${{ matrix.then }}"
+      - uses: actions/upload-artifact@v6
+        if: ${{ !cancelled() && steps.package-then.outcome == 'success' }}
+        with:
+          name: libembedpdf-runtime-${{ matrix.then }}
+          path: out/embedpdf-runtime-artifacts/libembedpdf-runtime-${{ matrix.then }}-*.tar.gz
+          overwrite: true
 
-  # The release's XCFramework, made from the four uploaded Apple archives
-  # (iOS device, iOS simulator, and macOS on both CPUs) without building again
-  # (package-xcframework.sh). It needs Xcode, so the job runs on a Mac runner.
-  # run uses it as an app would; the release publishes it.
-  xcframework:
-    name: Package XCFramework
+  # The release's XCFramework, made from the four uploaded Apple archives (iOS
+  # device, iOS simulator, and macOS on both CPUs) without building again
+  # (package-xcframework.sh). Then each Apple archive is used as an app would
+  # use it (run-target.sh, as in the run job), with the XCFramework. One Mac job
+  # for both: a run asks for few Mac jobs (see the build job). The XCFramework
+  # is uploaded before the rows run. Once packaging has run, every row runs,
+  # whatever the earlier steps' results (after a failed packaging, with the
+  # archive alone), and has a time limit of its own, so a row that hangs leaves
+  # the later rows theirs; the job then fails. ios-arm64 is linked only; the
+  # other three must run (EMBEDPDF_MUST_RUN). On GitHub packaging takes about 30
+  # seconds, ios-sim-arm64 about 7 minutes (two simulators, each given
+  # EMBEDPDF_BOOT_TIMEOUT to boot), each other row under 20 seconds. A re-run
+  # packages, uploads and runs every row again; its zip has other bytes, and
+  # the release hashes the zip it publishes (write-manifest.sh). The release
+  # publishes the XCFramework.
+  apple:
+    name: Package XCFramework and run Apple targets
     needs: build
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 60
+    env:
+      EMBEDPDF_BOOT_TIMEOUT: 600
     steps:
       - uses: actions/checkout@v6
         with:
@@ -302,43 +339,66 @@ jobs:
         shell: bash
         run: sudo xcode-select -s "/Applications/Xcode_26.0.app"
       - name: Package XCFramework
+        id: package
+        timeout-minutes: 10
         shell: bash
         run: scripts/embedpdf-runtime/package-xcframework.sh
       - uses: actions/upload-artifact@v6
         with:
           name: embedpdf-runtime-xcframework
           path: out/embedpdf-runtime-artifacts/EmbedPDFRuntime.xcframework.zip
+          overwrite: true
+      - name: Run ios-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 0
+        run: scripts/embedpdf-runtime/run-target.sh "ios-arm64"
+      - name: Run ios-sim-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 25
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "ios-sim-arm64"
+      - name: Run darwin-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "darwin-arm64"
+      - name: Run darwin-x64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "darwin-x64"
 
-  # Uses each uploaded app archive as an app would (run-target.sh): in an iOS
-  # simulator, in an Android emulator at the archive's API level, on the Mac
-  # runner (darwin-x64 under Rosetta) and on a Windows runner of each CPU,
-  # once its DLL has passed the import check. The phone device archives are
-  # linked only. Every other row sets must-run (EMBEDPDF_MUST_RUN), so a
-  # runner that can't run its target fails the row. The iOS and macOS rows
-  # use the XCFramework the same way: a Swift program against their slice,
-  # and on macOS the C program too. The Mac rows boot nothing and take a few
-  # minutes. On its own job, so a failed boot can be re-run without a build;
-  # the release waits for it.
+  # Uses each uploaded Android and Windows archive as an app would
+  # (run-target.sh): in an Android emulator at the archive's API level, and on
+  # a Windows runner of each CPU, once its DLL has passed the import check.
+  # android-arm64 is linked only. Every other row sets must-run
+  # (EMBEDPDF_MUST_RUN), so a runner that can't run its target fails the row.
+  # The Apple archives run in the apple job, the iOS and macOS rows there also
+  # with the XCFramework: a Swift program against their slice, and on macOS
+  # the C program too. On its own job, so a failed boot can be re-run without
+  # a build; the release waits for it.
   run:
     name: Run ${{ matrix.target }}
-    needs: [build, xcframework]
+    needs: build
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { target: ios-arm64,        runner: macos-15, lane: mac-a }
-          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-b, must-run: 1 }
           - { target: android-arm64,    runner: ubuntu-24.04 }
           - { target: android-x64,      runner: ubuntu-24.04, must-run: 1 }
-          - { target: darwin-arm64,     runner: macos-15, lane: mac-b, must-run: 1 }
-          - { target: darwin-x64,       runner: macos-15, lane: mac-a, must-run: 1 }
           - { target: win32-x64,        runner: windows-2025, must-run: 1 }
           - { target: win32-arm64,      runner: windows-11-arm, must-run: 1 }
-    # Mac rows in two lanes, two rows at most in each (see the build job).
-    concurrency:
-      group: run-${{ github.run_id }}-${{ matrix.lane || matrix.target }}
     env:
       EMBEDPDF_BOOT_TIMEOUT: 600
       EMBEDPDF_MUST_RUN: ${{ matrix.must-run || 0 }}
@@ -356,15 +416,6 @@ jobs:
         with:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts
-      - uses: actions/download-artifact@v7
-        if: startsWith(matrix.target, 'ios-') || startsWith(matrix.target, 'darwin-')
-        with:
-          name: embedpdf-runtime-xcframework
-          path: out/embedpdf-runtime-artifacts
-      - name: Select Xcode
-        if: runner.os == 'macOS'
-        shell: bash
-        run: sudo xcode-select -s "/Applications/Xcode_26.0.app"
       # The runner user may then use /dev/kvm, which the emulator needs.
       - name: Enable KVM
         if: matrix.target == 'android-x64'
@@ -387,7 +438,7 @@ jobs:
   release:
     name: Publish release
     runs-on: ubuntu-24.04
-    needs: [upstream-gate, tsan-soak, source-tests, build, xcframework, run]
+    needs: [upstream-gate, tsan-soak, source-tests, build, apple, run]
     if: github.event_name == 'workflow_dispatch' && inputs.release == true
     permissions:
       contents: write
