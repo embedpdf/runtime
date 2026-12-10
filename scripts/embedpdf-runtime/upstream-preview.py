@@ -274,6 +274,8 @@ def main():
       '- [ ] tag check (`check-fork-tags.py --strict`)',
       '- [ ] globals check (`check-globals.py`)',
       '- [ ] wasm build (`build-target.sh wasm32`)',
+      '- [ ] release workflow on the branch, `release=false` '
+      '(`release-libpdfium.yml`): every target. Run:',
       '- [ ] ThreadSanitizer soak',
       '- [ ] engine tests and engine-conformance with the local runtime',
       '- changed expectations, each with its reason:',

@@ -73,7 +73,16 @@ All commands run from the fork's root.
    - A moved pixel golden is listed with the upstream commit that moved it.
    - After building, run `unapply-patches.sh <target>` and remove
      `BUILD.gn.orig`, so only the merge is committed.
-7. **Open a PR into `embedpdf/main`** with the report.
+7. **Run the release workflow on the branch**, without a release. It builds
+   and checks every target, the phone ones included, which nothing above does.
+   Push the branch, then:
+   ```bash
+   gh workflow run release-libpdfium.yml --ref embedpdf/sync/<target> \
+     -f ref=embedpdf/sync/<target> -f release=false
+   ```
+   Link the run in the report. A failure is fixed on the branch, like a failed
+   test.
+8. **Open a PR into `embedpdf/main`** with the report.
 
 ## Release gates
 
@@ -84,9 +93,16 @@ All commands run from the fork's root.
   fails when the oldest one landed more than 2 days ago. The release notes carry
   the list, and the manifest the upstream commit the release is based on.
 - **Fork tags** (`check-fork-tags.py --strict`).
+- **Target args** (`tests/target-args.test.sh`): every target's gn args,
+  floors included.
 - **Layer mode** on the Linux test build (`run_layer_mode.py`).
-- **Writable globals** on the linux-x64 library (`check-globals.py`).
+- **Writable globals** on the linux-x64 library and the four phone libraries
+  (`check-globals.py`).
 - **ThreadSanitizer soak** (`pdfium-tsan-thread-soak.yml`).
+- **Phone libraries** (`run-target.sh`), from the uploaded archives: a C
+  program built against each at its floor, run in an iOS simulator
+  (`ios-sim-arm64`) and in an Android emulator at the floor's API level
+  (`android-x64`). `ios-arm64` and `android-arm64` are linked only.
 
 **The override.** When a sync can't land before a release, set
 `upstream_gate_override_reason`. The release then publishes with a warning, and

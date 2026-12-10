@@ -233,8 +233,10 @@ abort skips the save's cleanup and ends in an exception instead of a failed save
 `cpdf_stream.cpp`, `CPDF_Creator::InitID` (`AppendNewIDHalf`),
 `core/fxcrt/epdf_secure_random.{h,cpp}`.
 **Guarded by.** Encrypted save embedder tests (`EncryptedSavesShareNoKeyOrSalts`),
-`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save. No fork suite runs
-WebAssembly, so nothing here covers the bridge.
+`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save. On iOS and Android,
+`run-target.sh` in the release workflow: two saves of a new document get different random `/ID`s,
+in a simulator and an emulator. No fork suite runs WebAssembly, so nothing here covers the
+bridge.
 **When upstream touches this.** The security handler and the save paths. New key, salt or IV bytes
 use `EPDF_FillSecureRandom` and fail when it fails. Two upstream draws still use `FX_Random`, and
 neither is secret: the `/Perms` filler bytes (encrypted under the file key) and the R≥5 branch of
@@ -640,7 +642,8 @@ in `core/fpdfapi/font` and in the library's own frameworks. AppKit stays the Mac
 **Why.** The runtime builds for iOS. There the font and Quartz code compiles in, and the sources
 and frameworks behind `is_mac` don't: the library doesn't link.
 **Where.** `core/fxge/BUILD.gn`, `core/fpdfapi/font/BUILD.gn`, the `pdfium` target in `BUILD.gn`.
-**Guarded by.** None yet: no fork workflow builds for iOS.
+**Guarded by.** `release-libpdfium.yml` builds `ios-arm64` and `ios-sim-arm64` and runs the
+simulator library (`run-target.sh`).
 **When upstream touches this.** A new `is_mac` source list or framework for code under
 `BUILDFLAG(IS_APPLE)`: make it `is_apple`. What only the Mac has (AppKit) stays `is_mac`.
 
@@ -656,7 +659,7 @@ has no `configs` to take a config out of: either stopped `gn gen` for Android. T
 defines the test targets, so `test.gni`'s iOS branch runs in every iOS `gn gen`, and `//build` no
 longer declares that argument.
 **Where.** `skia/BUILD.gn` (`:skia`, `:skia_opts`), `testing/test.gni`.
-**Guarded by.** None yet: no fork workflow runs `gn gen` for Android or iOS.
+**Guarded by.** `release-libpdfium.yml` builds the four phone targets, `gn gen` first.
 **When upstream touches this.** When the standalone DEPS fetches expat, drop the gate. When
 upstream fixes `:skia_opts`'s Android block or the certificate check, take theirs.
 
@@ -682,7 +685,10 @@ have, and no iOS `gn gen` runs with it.
 **Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `package-target.sh`,
 `patches/embedpdf-runtime/ios/build.patch` (made against `build/` with `mac/build.patch` applied).
 **Guarded by.** `scripts/embedpdf-runtime/tests/target-args.test.sh`, which holds every target's
-gn args, floors included; `check-exports.py` and `check-globals.py` on the built libraries.
+gn args, floors included; `check-exports.py` and `check-globals.py` on the built libraries;
+`run-target.sh` on each released archive: it links a C program at the archive's floor, and runs
+it in an iOS simulator (`ios-sim-arm64`) and in an Android emulator at that API level
+(`android-x64`).
 **When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
 29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
 goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.

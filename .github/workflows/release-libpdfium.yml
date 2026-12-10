@@ -68,6 +68,11 @@ jobs:
         shell: bash
         run: python3 scripts/embedpdf-runtime/check-fork-tags.py --strict
 
+      # Every target's gn args, on a Linux and a Mac host, before any build.
+      - name: Test target args
+        shell: bash
+        run: scripts/embedpdf-runtime/tests/target-args.test.sh
+
       - uses: actions/upload-artifact@v6
         with:
           name: upstream-gate
@@ -84,6 +89,9 @@ jobs:
     name: Source tests (Linux x64)
     needs: upstream-gate
     runs-on: ubuntu-24.04
+    # The tests take about 25 minutes. Without a limit, a step that hangs
+    # holds the job for GitHub's six hours.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v6
         with:
@@ -130,6 +138,8 @@ jobs:
     name: Build ${{ matrix.target }}
     needs: source-tests
     runs-on: ${{ matrix.runner }}
+    # The slowest row takes about 13 minutes.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -139,10 +149,22 @@ jobs:
           - { target: linuxmusl-x64,    runner: ubuntu-24.04 }
           - { target: linuxmusl-arm64,  runner: ubuntu-24.04 }
           - { target: wasm32,           runner: ubuntu-24.04 }
-          - { target: darwin-arm64,     runner: macos-15 }
-          - { target: darwin-x64,       runner: macos-15 }
+          - { target: darwin-arm64,     runner: macos-15, lane: mac-a }
+          - { target: darwin-x64,       runner: macos-15, lane: mac-b }
           - { target: win32-x64,        runner: windows-2022 }
           - { target: win32-arm64,      runner: windows-2022 }
+          - { target: ios-arm64,        runner: macos-15, lane: mac-b }
+          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-a }
+          - { target: android-arm64,    runner: ubuntu-24.04 }
+          - { target: android-x64,      runner: ubuntu-24.04 }
+    # Two Mac jobs at a time. GitHub cancels a job that no Mac runner has taken
+    # within 15 minutes, and when runners come slowly, four asked at once do not
+    # all get one in time. Each Mac row above names one of two lanes. A lane is
+    # a concurrency group: it runs one job and holds the next as pending until
+    # the first has ended. A lane takes two rows at most: a third would cancel
+    # the pending one. Every other row is a group of its own.
+    concurrency:
+      group: build-${{ github.run_id }}-${{ matrix.lane || matrix.target }}
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: 0
       EMSDK_VERSION: 3.1.72
@@ -240,6 +262,16 @@ jobs:
         if: matrix.target == 'linux-x64'
         shell: bash
         run: python3 scripts/embedpdf-runtime/check-globals.py out/embedpdf-runtime/linux-x64/libembedpdf.so
+      # Apps run the phone libraries on several threads too. Android's packaged
+      # library is stripped; lib.unstripped/ keeps the symbols.
+      - name: Check writable globals (iOS)
+        if: startsWith(matrix.target, 'ios-')
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/check-globals.py "out/embedpdf-runtime/${{ matrix.target }}/libembedpdf.dylib"
+      - name: Check writable globals (Android)
+        if: startsWith(matrix.target, 'android-')
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/check-globals.py "out/embedpdf-runtime/${{ matrix.target }}/lib.unstripped/libembedpdf.so"
       - name: Package target
         shell: bash
         run: scripts/embedpdf-runtime/package-target.sh "${{ matrix.target }}"
@@ -248,10 +280,63 @@ jobs:
           name: libembedpdf-runtime-${{ matrix.target }}
           path: out/embedpdf-runtime-artifacts/*.tar.gz
 
+  # Uses each uploaded phone archive as an app would (run-target.sh): in an
+  # iOS simulator, and in an Android emulator at the archive's API level. The
+  # device archives are linked only. On its own job, so a failed boot can be
+  # re-run without a build; the release waits for it.
+  run:
+    name: Run ${{ matrix.target }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: ios-arm64,        runner: macos-15, lane: mac-a }
+          - { target: ios-sim-arm64,    runner: macos-15, lane: mac-b }
+          - { target: android-arm64,    runner: ubuntu-24.04 }
+          - { target: android-x64,      runner: ubuntu-24.04 }
+    # Mac rows in two lanes, two rows at most in each (see the build job).
+    concurrency:
+      group: run-${{ github.run_id }}-${{ matrix.lane || matrix.target }}
+    env:
+      EMBEDPDF_BOOT_TIMEOUT: 600
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ inputs.ref || github.ref_name }}
+      - uses: actions/download-artifact@v7
+        with:
+          name: libembedpdf-runtime-${{ matrix.target }}
+          path: out/embedpdf-runtime-artifacts
+      - name: Select Xcode
+        if: runner.os == 'macOS'
+        shell: bash
+        run: sudo xcode-select -s "/Applications/Xcode_26.0.app"
+      # The runner user may then use /dev/kvm, which the emulator needs.
+      - name: Enable KVM
+        if: matrix.target == 'android-x64'
+        shell: bash
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run target
+        shell: bash
+        run: scripts/embedpdf-runtime/run-target.sh "${{ matrix.target }}"
+      - name: Upload emulator log
+        if: failure() && matrix.target == 'android-x64'
+        uses: actions/upload-artifact@v6
+        with:
+          name: run-${{ matrix.target }}-emulator-log
+          path: out/embedpdf-runtime-run/${{ matrix.target }}/emulator.log
+          if-no-files-found: ignore
+
   release:
     name: Publish release
     runs-on: ubuntu-24.04
-    needs: [upstream-gate, tsan-soak, source-tests, build]
+    needs: [upstream-gate, tsan-soak, source-tests, build, run]
     if: github.event_name == 'workflow_dispatch' && inputs.release == true
     permissions:
       contents: write

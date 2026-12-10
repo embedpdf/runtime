@@ -1,5 +1,8 @@
 # Writable globals in the runtime library, read by check-globals.py.
 # `<category> | <pattern> | <reason>`; the pattern is a glob over demangled names.
+# An entry found only on some platforms names them before its reason
+# (`<category> | <pattern> | <platforms> | <reason>`, e.g. `linux, android-arm64`):
+# it is reported as matching nothing only there.
 # A new shared global needs EPDF_TLS, an atomic, or an entry here with its
 # reason (docs/embedpdf/fork-ledger.md, rule thread-confined-globals).
 
@@ -28,7 +31,7 @@ thread-local | *::g_inline_rewrite_depth | The read-only guard (debug checks onl
 # --- Ours and PDFium's: shared, and why that is safe.
 atomic | *::g_next_write_generation | std::atomic: hands out transaction generations.
 atomic | *::g_held_bounds_generation | std::atomic: invalidates object-run bounds.
-atomic | _MergedGlobals | Clang merges file-local globals into one symbol, hiding them. Oct 12 2026 (S3 clang roll): one, from HarfBuzz hb-ot-tag.cc, whose bss is three hb_atomic_t tag caches (last_tag_idx_*). Recheck which objects define it (nm -m obj/**/*.o) whenever its size changes or a second one appears.
+atomic | _MergedGlobals | mac, ios | Clang merges file-local globals into one symbol, hiding them. Oct 12 2026 (S3 clang roll): one, from HarfBuzz hb-ot-tag.cc, whose bss is three hb_atomic_t tag caches (last_tag_idx_*). Recheck which objects define it (nm -m obj/**/*.o) whenever its size changes or a second one appears.
 test-only | *::g_object_groups_enabled | Only SetObjectGroupsEnabledForTesting writes it.
 test-only | *::g_specialized_loops_enabled | Only SetSpecializedLoopsEnabledForTesting writes it.
 test-only | *::g_path_memo_enabled | Only SetPathMemoEnabledForTesting writes it.
@@ -46,7 +49,7 @@ set-once | (anonymous namespace)::AddStandardFont(CPDF_Document*)::encoding | Up
 set-once | guard variable for (anonymous namespace)::AddStandardFont(CPDF_Document*)::encoding | Its initialization guard.
 set-once | fxcodec::(anonymous namespace)::Basis()::basis | The JPEG writer's DCT basis: a const table built once (thread-safe static initialization) and only read after.
 set-once | guard variable for fxcodec::(anonymous namespace)::Basis()::basis | Its initialization guard.
-set-once | CStretchEngine::Expand1BppRow(*)::kBitsToBytes | Upstream: a table built at compile time (constinit) and only read; not const, so it sits in writable data.
+set-once | CStretchEngine::Expand1BppRow(*)::kBitsToBytes | linux, android | Upstream: a table built at compile time (constinit) and only read; not const, so it sits in writable data.
 
 # --- Third-party code, shared by design.
 third-party | std::__Cr::* | libc++: locale and facet state behind its own locks.
@@ -65,7 +68,7 @@ third-party | absl::raw_log_internal::(anonymous namespace)::*_hook | Abseil raw
 third-party | hwy::GetChosenTarget()::chosen_target | Highway's dispatch target: its mask is a std::atomic, and every thread computes the same one.
 third-party | hwy::supported_mask_ | Highway: written only by DisableTargets(), which nothing calls.
 third-party | hwy::supported_targets_for_test_ | Highway: written only by SetSupportedTargetsForTest(), which nothing calls.
-third-party | hwy::(anonymous namespace)::Atomic*Func()::func | Highway's warn and abort hooks: std::atomic.
+third-party | hwy::(anonymous namespace)::Atomic*Func()::func | mac, ios, android-x64 | Highway's warn and abort hooks: std::atomic.
 third-party | utrace_level | ICU: trace level.
 third-party | _cms* | lcms: the context pool behind _cmsContextPoolHeadMutex, plugin chunks and constants.
 third-party | globalContext | lcms: the default context (see the June thread-safety fixes).
@@ -85,7 +88,7 @@ third-party | langs | HarfBuzz: the language list, behind atomics.
 third-party | endchar_str | HarfBuzz CFF: a constant.
 third-party | only_cleanup_pass_is_decoded | openjpeg: a one-time warning flag, set under a mutex.
 third-party | Cr_z_*_cpu_enable_* | zlib: CPU features, detected once (under cpu_check_inited_once).
-third-party | cpu_check_inited_once | zlib: the pthread_once flag of its CPU check.
+third-party | cpu_check_inited_once | linux, android, ios | zlib: the pthread_once flag of its CPU check.
 third-party | cpu_info_ | libyuv: CPU features, detected on first use; read and written with relaxed atomics, and every thread detects the same value.
 third-party | SkFibonacci47 | Skia path ops: a constant table.
 third-party | SkMatrix::I()::identity | Skia path ops: a constant.
@@ -94,15 +97,14 @@ third-party | SkPathData::PeekEmptySingleton()::gEmpty | Skia path ops: a once-b
 third-party | guard variable for SkPath*::Peek* | Skia path ops: initialization guards.
 third-party | next_pathdata_unique_id()::nextID | Skia path ops: an atomic counter.
 third-party | fast_float::detail::rounds_to_nearest()::fmin | fast_float: a volatile constant.
-third-party | __dso_handle | The C runtime (ELF): this library's handle for atexit, set when it loads.
-third-party | DW.ref.__gxx_personality_v0 | The C++ runtime (ELF): the exception personality's address, set when the library loads.
-third-party | completed.0 | The C runtime (ELF, crtstuff): set once, when the library's destructors run at unload.
-third-party | libunwind::DwarfFDECache<*>::* | libunwind (Android): the unwinder's FDE cache, read and written under its own RWMutex (_lock).
-third-party | libunwind::LocalAddressSpace::sThisAddressSpace | libunwind (Android): an object without state, set up when the library loads.
-third-party | unw_local_addr_space | libunwind (Android): the address of sThisAddressSpace, set when the library loads.
-third-party | g_once | NDK cpu_features (Android arm64, behind zlib's CPU check): the pthread_once flag of its detection.
-third-party | g_inited | NDK cpu_features: written under g_once. Its other writer, android_setCpu, has no caller.
-third-party | g_cpuFeatures | NDK cpu_features: detected once, under g_once.
-third-party | g_cpuCount | NDK cpu_features: counted once, under g_once.
-third-party | __aarch64_have_lse_atomics | compiler-rt (Android arm64): whether the CPU has LSE atomics, set by a constructor when the library loads.
-third-party | __aarch64_cpu_features | compiler-rt (Android arm64): the CPU's features, set by a constructor when the library loads; a later call finds them set and returns.
+third-party | __dso_handle | linux | The C runtime (ELF): this library's handle for atexit, set when it loads.
+third-party | DW.ref.__gxx_personality_v0 | linux, android | The C++ runtime (ELF): the exception personality's address, set when the library loads.
+third-party | completed.0 | linux | The C runtime (ELF, crtstuff): set once, when the library's destructors run at unload.
+third-party | libunwind::DwarfFDECache<*>::* | android | libunwind (Android): the unwinder's FDE cache, read and written under its own RWMutex (_lock).
+third-party | libunwind::LocalAddressSpace::sThisAddressSpace | android | libunwind (Android): an object without state, set up when the library loads.
+third-party | g_once | android-arm64 | NDK cpu_features (Android arm64, behind zlib's CPU check): the pthread_once flag of its detection.
+third-party | g_inited | android-arm64 | NDK cpu_features: written under g_once. Its other writer, android_setCpu, has no caller.
+third-party | g_cpuFeatures | android-arm64 | NDK cpu_features: detected once, under g_once.
+third-party | g_cpuCount | android-arm64 | NDK cpu_features: counted once, under g_once.
+third-party | __aarch64_have_lse_atomics | android-arm64 | compiler-rt (Android arm64): whether the CPU has LSE atomics, set by a constructor when the library loads.
+third-party | __aarch64_cpu_features | android-arm64 | compiler-rt (Android arm64): the CPU's features, set by a constructor when the library loads; a later call finds them set and returns.
