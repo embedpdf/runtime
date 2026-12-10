@@ -65,6 +65,14 @@ case "$TARGET" in
     python3 "$SOURCE_DIR/scripts/embedpdf-runtime/check-exports.py" "$LIB_SOURCE"
     ;;
 esac
+# An Android library ships in every Android package as it is: of its ABI, 16 KB
+# aligned, without JNI, needing only the system's C libraries
+# (docs/embedpdf/fork-ledger.md, rule mobile-targets).
+case "$TARGET" in
+  android-*)
+    python3 "$SOURCE_DIR/scripts/embedpdf-runtime/check-android-library.py" "$TARGET" "$LIB_SOURCE"
+    ;;
+esac
 
 rm -rf "$STAGING"
 mkdir -p "$STAGING/include" "$STAGING/lib" "$STAGING/LICENSES" "$OUTPUT_DIR"

@@ -10,6 +10,11 @@
 #                   or on the device ANDROID_SERIAL names;
 #   ios-arm64, android-arm64   linked only.
 #
+# When EmbedPDFRuntime.xcframework.zip of package-xcframework.sh is in
+# PDF_RUNTIME_ARTIFACT_DIR too, ios-* use it the same way:
+# testing/tools/epdf_run_target.swift is built against the target's slice, and
+# runs in each simulator after the C program.
+#
 # Usage: run-target.sh <target> [<archive>]
 #   <archive> defaults to the one libembedpdf-runtime-<target>-*.tar.gz in
 #   PDF_RUNTIME_ARTIFACT_DIR (default out/embedpdf-runtime-artifacts).
@@ -35,6 +40,8 @@ ARCHIVE="${2:-}"
 ARTIFACT_DIR="${PDF_RUNTIME_ARTIFACT_DIR:-$SOURCE_DIR/out/embedpdf-runtime-artifacts}"
 BOOT_TIMEOUT="${EMBEDPDF_BOOT_TIMEOUT:-600}"
 PROGRAM_SOURCE="$SOURCE_DIR/testing/tools/epdf_run_target.c"
+SWIFT_SOURCE="$SOURCE_DIR/testing/tools/epdf_run_target.swift"
+XCFRAMEWORK_ZIP="$ARTIFACT_DIR/EmbedPDFRuntime.xcframework.zip"
 PDF="$SOURCE_DIR/testing/resources/hello_world.pdf"
 EXPECTED_TEXT="Hello, world!"
 
@@ -71,13 +78,7 @@ CFLAGS=(-std=c11 -O1 -Wall -I "$PACKAGE/include" "$PROGRAM_SOURCE"
 
 # A gn argument of the archive's args.gn, without quotes.
 archive_arg() {
-  local value
-  value="$(sed -n "s/^$1=\"\{0,1\}\([^\"]*\)\"\{0,1\}\$/\1/p" "$PACKAGE/args.gn")"
-  if [[ -z "$value" ]]; then
-    echo "no $1 in $PACKAGE/args.gn" >&2
-    return 1
-  fi
-  echo "$value"
+  "$SOURCE_DIR/scripts/embedpdf-runtime/archive-arg.sh" "$PACKAGE" "$1"
 }
 
 # Runs a command and stops it after $1 seconds. The watchdog stops its own
@@ -118,6 +119,13 @@ run_ios() {
   xcrun --sdk "$sdk" clang -target "$triple" "${CFLAGS[@]}" \
     -Wl,-rpath,@executable_path/lib -Wl,-fatal_warnings
   echo "linked for $triple"
+  local swift_program=""
+  if [[ -f "$XCFRAMEWORK_ZIP" ]]; then
+    swift_program="$WORK/swift/epdf_run_target_swift"
+    build_swift "$sdk" "$triple" "$swift_program"
+  else
+    echo "no $(basename "$XCFRAMEWORK_ZIP") in $ARTIFACT_DIR: the archive only"
+  fi
   if [[ "$TARGET" == ios-arm64 ]]; then
     return 0
   fi
@@ -166,10 +174,59 @@ for r in runtimes:
     echo "simulator: iOS $version ($runtime), $device_type, $udid"
     with_timeout "$BOOT_TIMEOUT" xcrun simctl bootstatus "$udid" -b >/dev/null
     xcrun simctl spawn "$udid" "$PROGRAM" "$PDF" "$EXPECTED_TEXT"
+    if [[ -n "$swift_program" ]]; then
+      xcrun simctl spawn "$udid" "$swift_program" "$PDF" "$EXPECTED_TEXT"
+    fi
     xcrun simctl shutdown "$udid"
     ran+=("$version")
   done <<<"$runtimes"
   echo "ran on iOS ${ran[*]}"
+}
+
+# Builds testing/tools/epdf_run_target.swift ($3) against the target's slice
+# of EmbedPDFRuntime.xcframework.zip, for the SDK $1 and the triple $2. The
+# framework is copied to Frameworks/ next to the program, as in an app.
+build_swift() {
+  local sdk="$1" triple="$2" program="$3"
+  local unzipped="$WORK/xcframework"
+  mkdir -p "$unzipped" "$(dirname "$program")/Frameworks"
+  unzip -q "$XCFRAMEWORK_ZIP" -d "$unzipped"
+  local xcframework="$unzipped/EmbedPDFRuntime.xcframework"
+  local variant=""
+  if [[ "$TARGET" == ios-sim-* ]]; then
+    variant=simulator
+  fi
+  local slice
+  slice="$(python3 -c '
+import plistlib, sys
+with open(sys.argv[1], "rb") as f:
+  libraries = plistlib.load(f)["AvailableLibraries"]
+for library in libraries:
+  if (library["SupportedPlatform"] == "ios" and
+      library.get("SupportedPlatformVariant", "") == sys.argv[2] and
+      "arm64" in library["SupportedArchitectures"]):
+    print(library["LibraryIdentifier"])
+    break
+else:
+  sys.exit("no arm64 iOS %s slice in %s" % (sys.argv[2] or "device", sys.argv[1]))
+' "$xcframework/Info.plist" "$variant")"
+  local framework="$xcframework/$slice/EmbedPDFRuntime.framework"
+
+  # The XCFramework must be of the archive's commit.
+  local commit built
+  commit="$(plutil -extract EmbedPDFRuntimeCommit raw "$framework/Info.plist")"
+  built="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
+    "$PACKAGE/BUILD-METADATA.json")"
+  if [[ "$commit" != "$built" ]]; then
+    echo "$(basename "$XCFRAMEWORK_ZIP") is of $commit, the archive of $built" >&2
+    return 1
+  fi
+
+  cp -R "$framework" "$(dirname "$program")/Frameworks/"
+  xcrun --sdk "$sdk" swiftc -target "$triple" -F "$xcframework/$slice" \
+    -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -fatal_warnings \
+    -o "$program" "$SWIFT_SOURCE"
+  echo "linked $(basename "$program") for $triple against $(basename "$XCFRAMEWORK_ZIP") ($slice)"
 }
 
 remove_simulators() {

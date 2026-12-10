@@ -686,12 +686,51 @@ have, and no iOS `gn gen` runs with it.
 `patches/embedpdf-runtime/ios/build.patch` (made against `build/` with `mac/build.patch` applied).
 **Guarded by.** `scripts/embedpdf-runtime/tests/target-args.test.sh`, which holds every target's
 gn args, floors included; `check-exports.py` and `check-globals.py` on the built libraries;
-`run-target.sh` on each released archive: it links a C program at the archive's floor, and runs
-it in an iOS simulator (`ios-sim-arm64`) and in an Android emulator at that API level
-(`android-x64`).
+`check-android-library.py`, which `package-target.sh` runs on each Android library before it writes
+the archive: the library is of its ABI by its ELF header, every LOAD segment is aligned to 16 KB,
+it exports no JNI function (`Java_*`, `JNI_OnLoad`, `JNI_OnUnload`), and it needs only libc, libm,
+libdl and liblog; `run-target.sh` on each released archive: it links a C program at the archive's
+floor, and runs it in an iOS simulator (`ios-sim-arm64`) and in an Android emulator at that API
+level (`android-x64`).
 **When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
 29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
 goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
+
+### release-contents
+**Rule.** A release holds, for each target, the one library as every package for that platform
+ships it, with its headers, licences and build arguments (`package-target.sh`'s archive), and a
+manifest that lists them. It publishes to no registry and holds no package for a language or a
+registry (npm, NuGet, Maven, a Swift package): those are made where they are published, from the
+archives. Apple is the one exception in form: an app can't ship a bare dynamic library, so the
+release also holds `EmbedPDFRuntime.xcframework.zip`, made from the iOS archives without building
+again. At the zip's root is an XCFramework with a slice for iOS devices and one for the iOS
+simulator: each a framework named `EmbedPDFRuntime`, flat, with the install name
+`@rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime`, every C header of `public/` in one module, an
+`Info.plist` at the archive's floor and a privacy manifest. The simulator slice is signed ad hoc,
+the device slice is unsigned. The manifest lists the XCFramework under `xcframework` (url and
+SHA-256), apart from `artifacts`. The bundle identifier, the version and the privacy declarations
+are set once, at the top of `package-xcframework.sh`.
+**Why.** Packages for languages and registries differ in layout, naming and versioning, and each is
+made and published where it is used. Made from one archive per target, they all ship the tested
+library, and the checks on it stay here. Swift Package Manager takes a binary target as a zipped
+XCFramework (url and checksum, the zip's SHA-256), and Xcode takes it as a framework to drag in.
+App Store validation wants dot-separated integer versions and releases are named by commit, so the
+version is the commit's UTC date. Apple wants a privacy manifest in every third-party framework,
+giving a reason for each required-reason API it calls. `artifacts` keeps one key per target.
+**Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
+`write-manifest.sh`, `run-target.sh`, `testing/tools/epdf_run_target.swift`, and the
+`xcframework`, `run` and `release` jobs of `release-libpdfium.yml`.
+**Guarded by.** `package-xcframework.sh` in the `xcframework` job: the archives are of the
+checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor; each slice
+imports as one module from Objective-C, C, C++ and Swift, and its library calls no required-reason
+API the privacy manifest doesn't declare (Apple's C functions, the CoreFoundation and Foundation
+date and capacity keys, `CFPreferences…`, Objective-C); the simulator slice's signature verifies.
+`run-target.sh` in the `run` job: a Swift program built against each slice at the archive's floor,
+with linker warnings fatal, run in the iOS simulators and linked for devices.
+`write-manifest.sh` writes no manifest without the XCFramework.
+**When upstream touches this.** A new public header joins the module: the umbrella header lists
+every `public/*.h`. When packaging stops on a required-reason symbol, find the code that uses it
+and what for, and add the reason to the privacy manifest (review).
 
 ## Elsewhere
 
