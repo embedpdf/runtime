@@ -26,11 +26,16 @@ case "$TARGET" in
     DLL_SOURCE="$OUT/embedpdf.dll"
     DLL_DEST="$STAGING/bin/embedpdf.dll"
     ;;
-  darwin-*)
+  darwin-* | ios-*)
     LIB_SOURCE="$OUT/libembedpdf.dylib"
     LIB_DEST="$STAGING/lib/libembedpdf.dylib"
     ;;
   linux-*)
+    LIB_SOURCE="$OUT/libembedpdf.so"
+    LIB_DEST="$STAGING/lib/libembedpdf.so"
+    ;;
+  android-*)
+    # The stripped library; lib.unstripped/ keeps the symbols.
     LIB_SOURCE="$OUT/libembedpdf.so"
     LIB_DEST="$STAGING/lib/libembedpdf.so"
     ;;
@@ -53,13 +58,21 @@ if [[ -n "${DLL_SOURCE:-}" && ! -f "$DLL_SOURCE" ]]; then
   exit 1
 fi
 
+# The phone libraries export the C API and nothing else
+# (docs/embedpdf/fork-ledger.md, rule runtime-exports).
+case "$TARGET" in
+  ios-* | android-*)
+    python3 "$SOURCE_DIR/scripts/embedpdf-runtime/check-exports.py" "$LIB_SOURCE"
+    ;;
+esac
+
 rm -rf "$STAGING"
 mkdir -p "$STAGING/include" "$STAGING/lib" "$STAGING/LICENSES" "$OUTPUT_DIR"
 
 cp -R "$SOURCE_DIR/public/." "$STAGING/include/"
 cp "$LIB_SOURCE" "$LIB_DEST"
 case "$TARGET" in
-  darwin-*)
+  darwin-* | ios-*)
     install_name_tool -id "@rpath/libembedpdf.dylib" "$LIB_DEST"
     ;;
 esac

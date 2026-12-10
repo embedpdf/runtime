@@ -89,6 +89,15 @@ case "$TARGET" in
     apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
     ;;
+  ios-*)
+    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
+    # After mac/build.patch, which it is made against (rule mobile-targets).
+    apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/ios/build.patch"
+    ;;
+  android-*)
+    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    ;;
   win32-*)
     apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/win/build.patch"

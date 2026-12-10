@@ -1,0 +1,12 @@
+/* The Android library's exports (shared-library.patch, rule runtime-exports):
+   the C API by its prefixes. check-exports.py compares the result with the
+   functions public/*.h declares. */
+{
+  global:
+    EPDF*;
+    FORM_*;
+    FPDF*;
+    FSDK_*;
+  local:
+    *;
+};

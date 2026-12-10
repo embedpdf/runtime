@@ -1,17 +1,47 @@
 diff --git a/BUILD.gn b/BUILD.gn
-index 62210c2f6..053fbff6d 100644
+index d63c8314e..5a8b80736 100644
 --- a/BUILD.gn
 +++ b/BUILD.gn
-@@ -228,7 +228,7 @@ group("pdfium_public_headers") {
+@@ -282,12 +282,37 @@ group("pdfium_public_headers") {
    ]
  }
  
 -component("pdfium") {
++# The phone libraries export the C API and nothing else: no FreeType, no C++
++# library, no unwinder, no compiler helpers (rule runtime-exports).
++# check-exports.py compares the result with the functions public/*.h declares.
++config("embedpdf_c_api_exports") {
++  if (is_android) {
++    _exports = "patches/embedpdf-runtime/exports/c-api.map"
++    inputs = [ _exports ]
++    ldflags =
++        [ "-Wl,--version-script=" + rebase_path(_exports, root_build_dir) ]
++  } else if (is_ios) {
++    _exports = "patches/embedpdf-runtime/exports/c-api.exp"
++    inputs = [ _exports ]
++    ldflags = [ "-Wl,-exported_symbols_list," +
++                rebase_path(_exports, root_build_dir) ]
++  }
++}
++
 +shared_library("pdfium") {
    output_name = "embedpdf"
    libs = []
    configs += [ ":pdfium_strict_config" ]
-@@ -263,6 +263,9 @@ component("pdfium") {
+   public_configs = [ ":pdfium_public_config" ]
+ 
++  if (is_android || is_ios) {
++    configs += [ ":embedpdf_c_api_exports" ]
++  }
++  if (is_android) {
++    # Android's default for a shared library exports JNI_OnLoad alone.
++    configs -= [ "//build/config/android:hide_all_but_jni_onload" ]
++  }
++
+   deps = [
+     "constants",
+     "core/fpdfapi/page",
+@@ -320,6 +345,9 @@ component("pdfium") {
        "gdi32.lib",
        "user32.lib",
      ]
