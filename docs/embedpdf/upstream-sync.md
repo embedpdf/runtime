@@ -81,7 +81,10 @@ All commands run from the fork's root.
      -f ref=embedpdf/sync/<target> -f release=false
    ```
    Link the run in the report. A failure is fixed on the branch, like a failed
-   test.
+   test. A job GitHub cancelled before its first step, for want of a runner
+   (its note: "not acquired by Runner"), is not one: `rerun-lost-jobs.yml`
+   re-runs the failed jobs, up to attempt 4 of the run, and after that they
+   are re-run by hand (`gh run rerun <run id> --failed`).
 8. **Open a PR into `embedpdf/main`** with the report.
 
 ## Release gates

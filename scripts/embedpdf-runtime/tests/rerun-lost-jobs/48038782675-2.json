@@ -1,0 +1,29 @@
+{
+ "about": "Run 48038782675 attempt 2, read from the GitHub API on 2026-12-10: a real failure: the emulator has no such AVD.",
+ "run": {"id": 48038782675, "path": ".github/workflows/release-libpdfium.yml", "status": "completed", "conclusion": "failure", "run_attempt": 2},
+ "jobs": [
+  {"name": "Upstream freshness and fork tags", "status": "completed", "conclusion": "success"},
+  {"name": "Source tests (Linux x64)", "status": "completed", "conclusion": "success"},
+  {"name": "Build darwin-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build wasm32", "status": "completed", "conclusion": "success"},
+  {"name": "Build darwin-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "ThreadSanitizer soak / Linux x64 TSAN thread soak", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Package for apps", "status": "completed", "conclusion": "success"},
+  {"name": "Run ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Run ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"id": 147405245084, "name": "Run android-x64", "status": "completed", "conclusion": "failure", "runner_name": "GitHub Actions 1000040025", "steps": [{"number": 1}, {"number": 2}, {"number": 3}, {"number": 4}, {"number": 5}, {"number": 6}, {"number": 7}, {"number": 8}, {"number": 16}, {"number": 17}]},
+  {"name": "Run android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Publish release", "status": "completed", "conclusion": "skipped"}
+ ],
+ "annotations": {}
+}

@@ -1,0 +1,68 @@
+# Copyright 2026 CloudPDF LTD
+# SPDX-License-Identifier: Apache-2.0
+
+# Re-runs the jobs of a release run that never got a runner. GitHub cancels
+# some jobs, macOS ones above all, before their first step when no runner
+# takes them ("The job was not acquired by Runner of type hosted even after
+# multiple attempts"), and the run fails though nothing in it failed. When an
+# attempt of release-libpdfium.yml fails and every job that did not pass is
+# such a job, this re-runs the failed jobs. Any other end is left alone: a job
+# that failed or hit its time limit, a run a person cancelled, a run that
+# passed. rerun-lost-jobs.py decides, from the run's records; its tests run
+# first, on recorded attempts.
+#
+# A re-run's end starts this workflow again, so the re-runs end at attempt 4
+# of the run: --max-attempt, counting attempts a person started too. A re-run
+# is the one a person would start: it keeps the run's inputs, release
+# included, and its jobs check out the `ref` input again.
+#
+# GitHub starts this workflow only from the default branch's copy of the file,
+# for runs on any branch, and checks out the default branch: no file from the
+# run's own ref is checked out or run. Of the event, only the run's id and
+# attempt number reach the shell, through the environment. The job's token can
+# read the run and re-run its jobs (actions), read job annotations (checks) and
+# read this repository's files (contents); nothing else.
+
+name: Re-run lost release jobs
+
+on:
+  workflow_run:
+    # The name of release-libpdfium.yml: renaming it needs this changed too.
+    workflows: [Release CloudPDF Runtime Libraries]
+    types: [completed]
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: Re-run jobs that never got a runner
+    if: >-
+      github.event.workflow_run.conclusion == 'failure' &&
+      github.event.workflow_run.path == '.github/workflows/release-libpdfium.yml' &&
+      github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+      checks: read
+      contents: read
+    concurrency:
+      group: rerun-lost-jobs-${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Test the decision on recorded attempts
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/tests/rerun-lost-jobs.test.py
+
+      - name: Decide, and re-run the failed jobs
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          python3 scripts/embedpdf-runtime/rerun-lost-jobs.py \
+            --run-id "$RUN_ID" --attempt "$RUN_ATTEMPT" --max-attempt 4 --rerun
