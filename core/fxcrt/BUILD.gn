@@ -326,6 +326,9 @@ pdfium_unittest_source_set("unittests") {
     deps += [ "../fpdfapi/parser" ]
   }
   if (is_posix) {
-    sources += [ "mapped_data_bytes_unittest.cpp" ]
+    sources += [
+      "epdf_folder_unittest.cpp",
+      "mapped_data_bytes_unittest.cpp",
+    ]
   }
 }

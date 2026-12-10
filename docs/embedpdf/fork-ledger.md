@@ -754,6 +754,32 @@ and what for, and add the reason to the privacy manifest (review). When the Wind
 a new import, find what brings it in; a DLL that ships with every Windows the library supports can
 join the list (review).
 
+### required-reason-apis
+**Rule.** Code the Apple libraries run calls one of Apple's required-reason APIs only where a reason
+in the privacy manifest describes the call. The font folder scan (`FX_PosixFolder::GetNextFile`)
+tells a folder from a file without `stat`: `access(path, F_OK)` fails where `stat` does, so an entry
+the scan can't reach (a dangling link, a loop, a link through a file) still ends it; the entry's
+type from `readdir` says folder or not, and a symbolic link, or an entry the file system gives no
+type for (`DT_UNKNOWN`), is a folder when its path resolves with a slash after it. Every POSIX build
+does this but WebAssembly, which keeps `stat`.
+**Why.** Apple asks for a reason for each required-reason API a framework calls; the file timestamp
+category lists `stat`, `fstat`, `fstatat`, `lstat` and the `getattrlist` family, not `access` or
+`readdir`. The manifest's reasons, files in the app's containers (C617.1) and files the user
+granted (3B52.1), describe a document the app opens, not the system's font folders. One rule for
+every native POSIX target, so the Linux source tests run the code the Apple libraries ship.
+Emscripten's file system resolves a file's path with a slash after it (`access("file/")`
+succeeds), and no privacy manifest applies there.
+**Where.** `core/fxcrt/fx_folder_posix.cpp`; the manifest and its declared symbols in
+`package-xcframework.sh` (release-contents).
+**Guarded by.** `epdf_folder_unittest.cpp` (`EPDFFolderTest`): every kind of entry gets the answer
+`stat` gives it, call by call, links, a FIFO and a folder without permissions included.
+`package-xcframework.sh` in the `apple` job: each library imports exactly the declared
+required-reason symbols.
+**When upstream touches this.** Keep `GetNextFile` free of the file timestamp APIs when taking
+upstream's change to it. When packaging stops on a new required-reason symbol, find the code that
+calls it: use an API off Apple's list that answers the same, or give the call's reason in the
+manifest (release-contents, review).
+
 ## Elsewhere
 
 ### epdf-api
