@@ -153,7 +153,9 @@ source_set("fxge") {
     sources += [ "linux/fx_linux_impl.cpp" ]
   }
 
-  if (is_mac) {
+  # EmbedPDF(apple-platforms): the code under BUILDFLAG(IS_APPLE), on every
+  # Apple platform.
+  if (is_apple) {
     sources += [
       "apple/capple_platform.cpp",
       "apple/capple_platform.h",

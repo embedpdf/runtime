@@ -211,7 +211,11 @@ template("test") {
       }
 
       _bundle_id_suffix = target_name
-      if (ios_automatically_manage_certs) {
+
+      # EmbedPDF(standalone-gn): //build no longer declares this argument, and
+      # this branch runs in every iOS gn gen.
+      if (defined(ios_automatically_manage_certs) &&
+          ios_automatically_manage_certs) {
         # Use the same bundle identifier for all unit tests when managing
         # certificates automatically as the number of free certs is limited.
         _bundle_id_suffix = "generic-unit-test"

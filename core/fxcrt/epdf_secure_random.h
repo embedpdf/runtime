@@ -9,8 +9,9 @@
 #include "core/fxcrt/span.h"
 
 // Fills `buffer` with bytes from the operating system's cryptographically
-// secure random source: BCryptGenRandom on Windows, arc4random_buf on Apple,
-// getrandom on Linux, and the host's crypto.getRandomValues in WebAssembly.
+// secure random source: BCryptGenRandom on Windows, arc4random_buf on Apple
+// and Android, getrandom on Linux, and the host's crypto.getRandomValues in
+// WebAssembly.
 //
 // Use it for anything an attacker must not guess: encryption keys, salts and
 // IVs. FX_Random is a Mersenne Twister with a 32-bit seed and is not.

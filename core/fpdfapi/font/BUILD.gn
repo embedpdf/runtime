@@ -50,7 +50,10 @@ source_set("font") {
   ]
   deps = [ "../../../constants" ]
   visibility = [ "../../../*" ]
-  if (is_mac) {
+
+  # EmbedPDF(apple-platforms): cpdf_type1font.cpp calls CoreFoundation on every
+  # Apple platform.
+  if (is_apple) {
     frameworks = [ "CoreFoundation.framework" ]
   }
 }

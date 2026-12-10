@@ -221,7 +221,8 @@ and password probing are ours. The file key, the `/U` and `/O` salts, every AES 
 half of the trailer's `/ID` come from `EPDF_FillSecureRandom`, the operating system's secure random
 source, never from `FX_Random` or `rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
 In WebAssembly the source is the host's `crypto.getRandomValues`, reached through our own bridge
-that reports failure where Emscripten's `getentropy` aborts the module.
+that reports failure where Emscripten's `getentropy` aborts the module. On Android it is
+`arc4random_buf`, as on Apple: bionic has it at every API level, `getrandom` only from API 28.
 **Why.** Saves on different threads must not share pending security state. `FX_Random` is a
 Mersenne Twister with a 32-bit seed (time, pid and a stack address outside Windows): the public
 salts give the seed away, and with it a file key, without the password. A new `/ID` half is what
@@ -620,6 +621,34 @@ rendering: keep the hooks.
 `release-libpdfium.yml` workflow).
 **When upstream touches this.** Keep `FPDF_EXPORT` defined to the export attribute outside
 component builds; don't bring back the empty `#else` branch.
+
+### apple-platforms
+**Rule.** What upstream builds for the Mac alone, and PDFium's code asks for on every Apple
+platform (`BUILDFLAG(IS_APPLE)`), is built for every Apple platform: its gn condition is
+`is_apple`. That is the Apple platform sources and CoreGraphics in `core/fxge`, and CoreFoundation
+in `core/fpdfapi/font` and in the library's own frameworks. AppKit stays the Mac's alone.
+**Why.** The runtime builds for iOS. There the font and Quartz code compiles in, and the sources
+and frameworks behind `is_mac` don't: the library doesn't link.
+**Where.** `core/fxge/BUILD.gn`, `core/fpdfapi/font/BUILD.gn`, the `pdfium` target in `BUILD.gn`.
+**Guarded by.** None yet: no fork workflow builds for iOS.
+**When upstream touches this.** A new `is_mac` source list or framework for code under
+`BUILDFLAG(IS_APPLE)`: make it `is_apple`. What only the Mac has (AppKit) stays `is_mac`.
+
+### standalone-gn
+**Rule.** `gn gen` runs for Android and iOS in a standalone checkout. `:skia` asks for
+`//third_party/expat` only when `pdf_use_skia` is on, `:skia_opts` leaves its optimization to the
+`skia_source_set` template, and `testing/test.gni` reads `ios_automatically_manage_certs` only
+when `//build` declares it.
+**Why.** The redaction's `:redaction_pathops` lives in `skia/BUILD.gn`, so every build loads that
+file; upstream loads it only for a Skia build, and its `gn_check` group leaves `//skia` out on
+Android. A standalone checkout has no expat (crbug.com/pdfium/1832), and a template's invocation
+has no `configs` to take a config out of: either stopped `gn gen` for Android. The root `BUILD.gn`
+defines the test targets, so `test.gni`'s iOS branch runs in every iOS `gn gen`, and `//build` no
+longer declares that argument.
+**Where.** `skia/BUILD.gn` (`:skia`, `:skia_opts`), `testing/test.gni`.
+**Guarded by.** None yet: no fork workflow runs `gn gen` for Android or iOS.
+**When upstream touches this.** When the standalone DEPS fetches expat, drop the gate. When
+upstream fixes `:skia_opts`'s Android block or the certificate check, take theirs.
 
 ## Elsewhere
 
