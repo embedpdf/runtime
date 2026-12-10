@@ -119,8 +119,7 @@ unpack() {
   mkdir -p "$dir"
   tar -xzf "${archives[0]}" -C "$dir"
   local built
-  built="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
-    "$dir/BUILD-METADATA.json")"
+  built="$(python3 "$SCRIPTS/release-file-commit.py" "${archives[0]}")"
   if [[ "$built" != "$SHA" ]]; then
     echo "${archives[0]} is of $built, this checkout is $SHA" >&2
     return 1

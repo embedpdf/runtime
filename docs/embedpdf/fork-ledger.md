@@ -714,7 +714,9 @@ with symbolic links at the top, which the zip keeps), with the install name
 darwin archives' `mac_deployment_target`, set once in `target-args.sh` next to the phone floors.
 The manifest lists the XCFramework under `xcframework` (url and
 SHA-256), apart from `artifacts`. The bundle identifier, the version and the privacy declarations
-are set once, at the top of `package-xcframework.sh`.
+are set once, at the top of `package-xcframework.sh`. Every file a release lists is of the
+manifest's commit, as the file says (an archive's `BUILD-METADATA.json`, each framework's
+`EmbedPDFRuntimeCommit`), read by one helper, `release-file-commit.py`; each target has one archive.
 **Why.** Packages for languages and registries differ in layout, naming and versioning, and each is
 made and published where it is used. Made from one archive per target, they all ship the tested
 library, and the checks on it stay here. Swift Package Manager takes a binary target as a zipped
@@ -726,11 +728,14 @@ tvOS, visionOS and watchOS, not macOS, but the macOS library calls the same func
 ends, and its slice says so too. `mac_deployment_target` is also `//build`'s default: stating it
 changes no file `gn gen` writes for the darwin targets. A Windows library that imports only
 Windows' own DLLs needs no Visual C++ runtime installed next to the app. `artifacts` keeps one key
-per target.
+per target. A release is named by its commit, and its tests ran on that commit's files: the jobs of
+a run start at different times and a re-run later still, so a file of another commit would ship
+code nothing tested under the release's name.
 **Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
-`write-manifest.sh`, `run-target.sh`, `target-args.sh`, `testing/tools/epdf_run_target.c` and
-`epdf_run_target.swift`, and the `apple`, `run` and `release` jobs of
-`release-libpdfium.yml`.
+`release-file-commit.py`, `write-manifest.sh`, `run-target.sh`, `target-args.sh`,
+`testing/tools/epdf_run_target.c` and `epdf_run_target.swift`, and the `upstream-gate`, `apple`,
+`run` and `release` jobs of `release-libpdfium.yml`: every job checks out the commit the gate job
+checked out.
 **Guarded by.** `package-xcframework.sh` in the `apple` job: the archives are of the
 checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor (each darwin
 library before they are joined, both of the same floor); each slice imports as one module from
@@ -747,7 +752,8 @@ with the runner's clang. The C program then runs if the machine's CPU, as `IsWow
 it, is the row's: asked another way, an emulated process gets the emulated CPU. Every row but
 `ios-arm64` and `android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target
 fails the row.
-`write-manifest.sh` writes no manifest without the XCFramework.
+`write-manifest.sh` writes no manifest without the XCFramework, nor with a file of another commit
+or a second archive of a target (`tests/write-manifest.test.py`, in the release gate).
 **When upstream touches this.** A new public header joins the module: the umbrella header lists
 every `public/*.h`. When packaging stops on a required-reason symbol, find the code that uses it
 and what for, and add the reason to the privacy manifest (review). When the Windows check stops on
