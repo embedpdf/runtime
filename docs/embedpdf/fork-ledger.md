@@ -729,23 +729,24 @@ Windows' own DLLs needs no Visual C++ runtime installed next to the app. `artifa
 per target.
 **Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
 `write-manifest.sh`, `run-target.sh`, `target-args.sh`, `testing/tools/epdf_run_target.c` and
-`epdf_run_target.swift`, and the `xcframework`, `run` and `release` jobs of
+`epdf_run_target.swift`, and the `apple`, `run` and `release` jobs of
 `release-libpdfium.yml`.
-**Guarded by.** `package-xcframework.sh` in the `xcframework` job: the archives are of the
+**Guarded by.** `package-xcframework.sh` in the `apple` job: the archives are of the
 checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor (each darwin
 library before they are joined, both of the same floor); each slice imports as one module from
 Objective-C, C, C++ and Swift (the macOS slice for arm64 and x86_64), and its library calls no
 required-reason API the privacy manifest doesn't declare (Apple's C functions, also as a libSystem
 variant such as `fstat$INODE64`, the CoreFoundation and Foundation date and capacity keys,
 `CFPreferences…`, Objective-C); the simulator and macOS slices' signatures verify.
-`run-target.sh` in the `run` job: a Swift program built against each slice at the archive's floor,
-with linker warnings fatal, run in the iOS simulators and on the Mac runner (x86_64 under Rosetta)
-and linked for devices; on macOS the C program runs against the slice too. In the Windows rows,
-before the C program is linked, the archive's DLL must be for the row's machine and import only
-kernel32, user32, gdi32, advapi32 and bcrypt, read with the `llvm-objdump` that comes with the
-runner's clang. The C program then runs if the machine's CPU, as `IsWow64Process2` gives it, is the
-row's: asked another way, an emulated process gets the emulated CPU. Every row but `ios-arm64` and
-`android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target fails the row.
+`run-target.sh` in the `apple` and `run` jobs: a Swift program built against each slice at the
+archive's floor, with linker warnings fatal, run in the iOS simulators and on the Mac runner (x86_64
+under Rosetta) and linked for devices; on macOS the C program runs against the slice too. In the
+Windows rows, before the C program is linked, the archive's DLL must be for the row's machine and
+import only kernel32, user32, gdi32, advapi32 and bcrypt, read with the `llvm-objdump` that comes
+with the runner's clang. The C program then runs if the machine's CPU, as `IsWow64Process2` gives
+it, is the row's: asked another way, an emulated process gets the emulated CPU. Every row but
+`ios-arm64` and `android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target
+fails the row.
 `write-manifest.sh` writes no manifest without the XCFramework.
 **When upstream touches this.** A new public header joins the module: the umbrella header lists
 every `public/*.h`. When packaging stops on a required-reason symbol, find the code that uses it
