@@ -73,6 +73,13 @@ jobs:
         shell: bash
         run: scripts/embedpdf-runtime/tests/target-args.test.sh
 
+      # What rerun-lost-jobs.yml decides, on recorded attempts. That workflow
+      # runs only from the default branch, so a change to it is tested here
+      # before it merges.
+      - name: Test the re-run decision
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/tests/rerun-lost-jobs.test.py
+
       - uses: actions/upload-artifact@v6
         with:
           name: upstream-gate

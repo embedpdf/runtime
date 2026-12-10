@@ -1,0 +1,33 @@
+{
+ "about": "Run 48177910370 attempt 1, read from the GitHub API on 2026-12-10: passed on the first attempt.",
+ "run": {"id": 48177910370, "path": ".github/workflows/release-libpdfium.yml", "status": "completed", "conclusion": "success", "run_attempt": 1},
+ "jobs": [
+  {"name": "Upstream freshness and fork tags", "status": "completed", "conclusion": "success"},
+  {"name": "Source tests (Linux x64)", "status": "completed", "conclusion": "success"},
+  {"name": "ThreadSanitizer soak / Linux x64 TSAN thread soak", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build darwin-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build wasm32", "status": "completed", "conclusion": "success"},
+  {"name": "Build darwin-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Package XCFramework", "status": "completed", "conclusion": "success"},
+  {"name": "Run win32-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Run darwin-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Run darwin-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Run win32-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Run android-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Run android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Run ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Run ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Publish release", "status": "completed", "conclusion": "skipped"}
+ ],
+ "annotations": {}
+}

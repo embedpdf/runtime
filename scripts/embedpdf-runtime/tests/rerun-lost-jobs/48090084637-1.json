@@ -1,0 +1,19 @@
+{
+ "about": "Run 48090084637 attempt 1, read from the GitHub API on 2026-12-10: cancelled by hand (a step hung).",
+ "run": {"id": 48090084637, "path": ".github/workflows/release-libpdfium.yml", "status": "completed", "conclusion": "cancelled", "run_attempt": 1},
+ "jobs": [
+  {"name": "Upstream freshness and fork tags", "status": "completed", "conclusion": "success"},
+  {"id": 147561343604, "name": "Source tests (Linux x64)", "status": "completed", "conclusion": "cancelled", "runner_name": "GitHub Actions 1000040104", "steps": [{"number": 1}, {"number": 2}, {"number": 3}, {"number": 4}, {"number": 5}, {"number": 6}, {"number": 7}, {"number": 8}, {"number": 16}, {"number": 17}]},
+  {"name": "ThreadSanitizer soak / Linux x64 TSAN thread soak", "status": "completed", "conclusion": "success"},
+  {"id": 147647545184, "name": "Build ${{ matrix.target }}", "status": "completed", "conclusion": "cancelled", "runner_name": null, "steps": []},
+  {"id": 147647545743, "name": "Package XCFramework", "status": "completed", "conclusion": "cancelled", "runner_name": null, "steps": []},
+  {"id": 147647546801, "name": "Run ${{ matrix.target }}", "status": "completed", "conclusion": "cancelled", "runner_name": null, "steps": []},
+  {"id": 147647548260, "name": "Publish release", "status": "completed", "conclusion": "cancelled", "runner_name": null, "steps": []}
+ ],
+ "annotations": {
+  "147647545184": [],
+  "147647545743": [],
+  "147647546801": [],
+  "147647548260": []
+ }
+}

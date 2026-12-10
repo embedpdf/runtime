@@ -1,0 +1,28 @@
+{
+ "about": "Made from run 48402788892 attempt 1: its lost job has no annotation, so nothing says why it was cancelled.",
+ "run": {"id": 48402788892, "path": ".github/workflows/release-libpdfium.yml", "status": "completed", "conclusion": "failure", "run_attempt": 1},
+ "jobs": [
+  {"name": "Upstream freshness and fork tags", "status": "completed", "conclusion": "success"},
+  {"name": "Source tests (Linux x64)", "status": "completed", "conclusion": "success"},
+  {"name": "ThreadSanitizer soak / Linux x64 TSAN thread soak", "status": "completed", "conclusion": "success"},
+  {"name": "Build wasm32", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-x64", "status": "completed", "conclusion": "success"},
+  {"id": 148671048951, "name": "Build darwin-arm64", "status": "completed", "conclusion": "cancelled", "runner_name": "", "steps": []},
+  {"name": "Build darwin-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Package XCFramework", "status": "completed", "conclusion": "skipped"},
+  {"name": "Run ${{ matrix.target }}", "status": "completed", "conclusion": "skipped"},
+  {"name": "Publish release", "status": "completed", "conclusion": "skipped"}
+ ],
+ "annotations": {
+  "148671048951": []
+ }
+}
