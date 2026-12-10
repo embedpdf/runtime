@@ -84,7 +84,9 @@ All commands run from the fork's root.
    test. A job GitHub cancelled before its first step, for want of a runner
    (its note: "not acquired by Runner"), is not one: `rerun-lost-jobs.yml`
    re-runs the failed jobs, up to attempt 4 of the run, and after that they
-   are re-run by hand (`gh run rerun <run id> --failed`).
+   are re-run by hand (`gh run rerun <run id> --failed`). Every job, a re-run
+   one too, builds the commit the gate job checked out, so a push to the
+   branch during the run changes nothing in it.
 8. **Open a PR into `embedpdf/main`** with the report.
 
 ## Release gates
@@ -98,6 +100,9 @@ All commands run from the fork's root.
 - **Fork tags** (`check-fork-tags.py --strict`).
 - **Target args** (`tests/target-args.test.sh`): every target's gn args,
   floors included.
+- **One commit** (`write-manifest.sh`, tested by
+  `tests/write-manifest.test.py`): the manifest lists only files of its
+  commit, one archive per target.
 - **Layer mode** on the Linux test build (`run_layer_mode.py`).
 - **Writable globals** on the linux-x64 library and the four phone libraries
   (`check-globals.py`).

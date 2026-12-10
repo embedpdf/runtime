@@ -31,11 +31,28 @@ jobs:
   upstream-gate:
     name: Upstream freshness and fork tags
     runs-on: ubuntu-24.04
+    # The commit of this job's checkout. Every other job checks it out in
+    # turn, not the ref, which a job that starts later or is re-run would find
+    # moved; a re-run job reads it from the attempt that ran this job.
+    outputs:
+      sha: ${{ steps.commit.outputs.sha }}
     steps:
       - uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref || github.ref_name }}
           fetch-depth: 0
+
+      # Only this checkout names the ref.
+      - name: Resolve the commit
+        id: commit
+        shell: bash
+        run: |
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          if [[ "$(grep -c -E '^ +ref: .*(inputs\.ref|github\.(head_)?ref)' \
+            .github/workflows/release-libpdfium.yml)" != 1 ]]; then
+            echo "only upstream-gate checks out the ref; other jobs check out its commit" >&2
+            exit 1
+          fi
 
       - name: Fetch upstream PDFium
         shell: bash
@@ -80,6 +97,12 @@ jobs:
         shell: bash
         run: python3 scripts/embedpdf-runtime/tests/rerun-lost-jobs.test.py
 
+      # The release job's manifest: files of the run's commit only, one
+      # archive per target.
+      - name: Test the manifest
+        shell: bash
+        run: python3 scripts/embedpdf-runtime/tests/write-manifest.test.py
+
       - uses: actions/upload-artifact@v6
         with:
           name: upstream-gate
@@ -90,7 +113,7 @@ jobs:
     needs: upstream-gate
     uses: ./.github/workflows/pdfium-tsan-thread-soak.yml
     with:
-      ref: ${{ inputs.ref || github.ref_name }}
+      ref: ${{ needs.upstream-gate.outputs.sha }}
 
   source-tests:
     name: Source tests (Linux x64)
@@ -102,7 +125,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ needs.upstream-gate.outputs.sha }}
 
       - name: Install depot_tools
         shell: bash
@@ -143,7 +166,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.target }}${{ matrix.then && format(' and {0}', matrix.then) || '' }}
-    needs: source-tests
+    needs: [upstream-gate, source-tests]
     runs-on: ${{ matrix.runner }}
     # The slowest rows, the two Mac ones, take about 14 minutes.
     timeout-minutes: 60
@@ -177,7 +200,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ needs.upstream-gate.outputs.sha }}
       - name: Install depot_tools
         shell: bash
         run: |
@@ -328,7 +351,7 @@ jobs:
   # publishes the XCFramework.
   apple:
     name: Package XCFramework and run Apple targets
-    needs: build
+    needs: [upstream-gate, build]
     runs-on: macos-15
     timeout-minutes: 60
     env:
@@ -336,7 +359,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ needs.upstream-gate.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
           pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64,darwin-arm64,darwin-x64}
@@ -395,7 +418,7 @@ jobs:
   # a build; the release waits for it.
   run:
     name: Run ${{ matrix.target }}
-    needs: build
+    needs: [upstream-gate, build]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -418,7 +441,7 @@ jobs:
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ needs.upstream-gate.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
           name: libembedpdf-runtime-${{ matrix.target }}
@@ -452,7 +475,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.ref || github.ref_name }}
+          ref: ${{ needs.upstream-gate.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
           path: artifacts
@@ -462,12 +485,20 @@ jobs:
           mkdir -p out/embedpdf-runtime-artifacts
           find artifacts \( -name '*.tar.gz' -o -name 'EmbedPDFRuntime.xcframework.zip' \) \
             -exec cp {} out/embedpdf-runtime-artifacts/ \;
-      # The built ref's commit, which can differ from the commit the workflow
-      # was dispatched from.
+      # The commit every job built (upstream-gate), which can differ from the
+      # commit the workflow was dispatched from. This job's checkout must be of
+      # it: without the gate's output a checkout takes the dispatched commit.
       - name: Name the release
         id: name
         shell: bash
-        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+        env:
+          SHA: ${{ needs.upstream-gate.outputs.sha }}
+        run: |
+          if [[ "$SHA" != "$(git rev-parse HEAD)" ]]; then
+            echo "upstream-gate resolved '$SHA', this checkout is $(git rev-parse HEAD)" >&2
+            exit 1
+          fi
+          echo "sha=$SHA" >> "$GITHUB_OUTPUT"
       - name: Write manifest
         shell: bash
         run: |

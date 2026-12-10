@@ -248,15 +248,11 @@ else:
 ' "$xcframework/Info.plist" "$platform" "$variant" "$arch")"
   FRAMEWORK="$xcframework/$slice/EmbedPDFRuntime.framework"
 
-  # The package must be of the archive's commit. A macOS framework keeps its
-  # Info.plist in Resources/.
-  local info="$FRAMEWORK/Info.plist" commit built
-  if [[ "$platform" == macos ]]; then
-    info="$FRAMEWORK/Resources/Info.plist"
-  fi
-  commit="$(plutil -extract EmbedPDFRuntimeCommit raw "$info")"
-  built="$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["sha"])' \
-    "$PACKAGE/BUILD-METADATA.json")"
+  # The package must be of the archive's commit.
+  local commit built
+  commit="$(python3 "$SOURCE_DIR/scripts/embedpdf-runtime/release-file-commit.py" \
+    "$XCFRAMEWORK_ZIP")"
+  built="$(python3 "$SOURCE_DIR/scripts/embedpdf-runtime/release-file-commit.py" "$ARCHIVE")"
   if [[ "$commit" != "$built" ]]; then
     echo "$(basename "$XCFRAMEWORK_ZIP") is of $commit, the archive of $built" >&2
     return 1
