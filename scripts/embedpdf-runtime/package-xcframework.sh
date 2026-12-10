@@ -36,11 +36,13 @@ VERSION="$(TZ=UTC git -C "$SOURCE_DIR" show -s --date=format-local:%Y.%m.%d --fo
 
 # The privacy manifest, the same in every slice. The library tracks nothing
 # and collects no data. Of Apple's required-reason APIs it calls fstat, for the
-# size of a document the app opens by path, and stat, to tell font files from
-# folders when it looks for an installed font; both are in the file timestamp
-# category (DECLARED_SYMBOLS below). Apple asks for the reasons in apps for
-# iOS, iPadOS, tvOS, visionOS and watchOS, not macOS; the macOS library calls
-# the same two for the same ends, and its slice says so too.
+# size of a document the app opens by path. It also imports stat: ICU's data
+# loader (uprv_mapFile) sizes an ICU data file with it, and nothing in the
+# library reaches the loader, as ICU's data is built in for what it asks. Both
+# are in the file timestamp category (DECLARED_SYMBOLS below). The font folder
+# scan calls neither (the ledger's required-reason-apis). Apple asks for the
+# reasons in apps for iOS, iPadOS, tvOS, visionOS and watchOS, not macOS; the
+# macOS library is the same in this, and its slice says so too.
 write_privacy_manifest() {
   cat >"$1" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
