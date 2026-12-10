@@ -14,10 +14,11 @@ PDF_IS_COMPLETE_LIB=true
 # off there.
 EMBEDPDF_TLS_GLOBALS=false
 
-# The oldest systems the phone libraries are built for. Each is set here and
+# The oldest systems the app libraries are built for. Each is set here and
 # nowhere else.
 IOS_DEPLOYMENT_TARGET="17.0"
 ANDROID_API_LEVEL=29
+MAC_DEPLOYMENT_TARGET="13.0"
 
 if [[ -z "$TARGET" ]]; then
   echo "usage: $0 <target>" >&2
@@ -40,15 +41,14 @@ case "$TARGET" in
       EXTRA_ARGS+=$'\nuse_system_xcode=true'
     fi
     ;;
-  darwin-arm64)
+  darwin-arm64 | darwin-x64)
+    # mac_deployment_target is also //build's default: stated here, the floor
+    # is ours, and the archive's args.gn names it for package-xcframework.sh
+    # and run-target.sh.
     GN_TARGET_OS="mac"
-    GN_TARGET_CPU="arm64"
+    GN_TARGET_CPU="${TARGET#darwin-}"
     PDF_IS_COMPLETE_LIB=false
-    ;;
-  darwin-x64)
-    GN_TARGET_OS="mac"
-    GN_TARGET_CPU="x64"
-    PDF_IS_COMPLETE_LIB=false
+    EXTRA_ARGS=$'\nmac_deployment_target="'"$MAC_DEPLOYMENT_TARGET"'"'
     ;;
   linux-x64)
     GN_TARGET_OS="linux"

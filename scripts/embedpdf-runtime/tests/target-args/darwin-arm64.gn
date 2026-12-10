@@ -14,3 +14,4 @@ embedpdf_thread_local_globals=true
 symbol_level=0
 target_os="mac"
 target_cpu="arm64"
+mac_deployment_target="13.0"

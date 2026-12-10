@@ -15,17 +15,53 @@
 // Prints what it saw, and "epdf_run_target: ok" with exit code 0 when every
 // check holds.
 
-#include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <pthread.h>
+#endif
 
 #include "epdf_view.h"
 #include "fpdf_edit.h"
 #include "fpdf_save.h"
 #include "fpdf_text.h"
 #include "fpdfview.h"
+
+// The system's own threads: Windows threads on Windows, POSIX threads
+// elsewhere.
+#if defined(_WIN32)
+typedef HANDLE Thread;
+typedef DWORD ThreadResult;
+#define THREAD_CALL WINAPI
+#define THREAD_DONE 0
+static void StartThread(Thread* thread,
+                        ThreadResult(THREAD_CALL* run)(void*),
+                        void* arg) {
+  *thread = CreateThread(NULL, 0, run, arg, 0, NULL);
+}
+static void JoinThread(Thread thread) {
+  WaitForSingleObject(thread, INFINITE);
+  CloseHandle(thread);
+}
+#else
+typedef pthread_t Thread;
+typedef void* ThreadResult;
+#define THREAD_CALL
+#define THREAD_DONE NULL
+static void StartThread(Thread* thread,
+                        ThreadResult (*run)(void*),
+                        void* arg) {
+  pthread_create(thread, NULL, run, arg);
+}
+static void JoinThread(Thread thread) {
+  pthread_join(thread, NULL);
+}
+#endif
 
 typedef struct {
   const unsigned char* bytes;
@@ -34,7 +70,7 @@ typedef struct {
   int ok;
 } ReadJob;
 
-static void* ReadAndRender(void* arg) {
+static ThreadResult THREAD_CALL ReadAndRender(void* arg) {
   ReadJob* job = (ReadJob*)arg;
   job->ok = 0;
   EPDF_InitThread();
@@ -43,7 +79,7 @@ static void* ReadAndRender(void* arg) {
   if (!doc) {
     printf("read: load failed, error %lu\n", FPDF_GetLastError());
     EPDF_ShutdownThread();
-    return NULL;
+    return THREAD_DONE;
   }
   int pages = FPDF_GetPageCount(doc);
   FPDF_PAGE page = FPDF_LoadPage(doc, 0);
@@ -51,7 +87,7 @@ static void* ReadAndRender(void* arg) {
     printf("read: page 0 failed to load\n");
     FPDF_CloseDocument(doc);
     EPDF_ShutdownThread();
-    return NULL;
+    return THREAD_DONE;
   }
   int width = (int)FPDF_GetPageWidthF(page);
   int height = (int)FPDF_GetPageHeightF(page);
@@ -94,7 +130,7 @@ static void* ReadAndRender(void* arg) {
   FPDF_ClosePage(page);
   FPDF_CloseDocument(doc);
   EPDF_ShutdownThread();
-  return NULL;
+  return THREAD_DONE;
 }
 
 typedef struct {
@@ -182,7 +218,7 @@ static int IsRandomId(const char* hex) {
   return 0;
 }
 
-static void* SaveTwice(void* arg) {
+static ThreadResult THREAD_CALL SaveTwice(void* arg) {
   int* ok = (int*)arg;
   *ok = 0;
   EPDF_InitThread();
@@ -195,7 +231,7 @@ static void* SaveTwice(void* arg) {
   *ok = saved && IsRandomId(first) && IsRandomId(second) &&
         strcmp(first, second) != 0;
   EPDF_ShutdownThread();
-  return NULL;
+  return THREAD_DONE;
 }
 
 int main(int argc, char** argv) {
@@ -220,22 +256,22 @@ int main(int argc, char** argv) {
   fclose(pdf);
 
   // Each thread owns its own PDFium state when the library has per-thread
-  // globals (EPDF_InitThread), as the phone libraries do.
+  // globals (EPDF_InitThread), as the app libraries do.
   ReadJob first = {bytes, (size_t)size, argv[2], 0};
   ReadJob second = {bytes, (size_t)size, argv[2], 0};
-  pthread_t a;
-  pthread_t b;
-  pthread_create(&a, NULL, ReadAndRender, &first);
-  pthread_join(a, NULL);
+  Thread a;
+  Thread b;
+  StartThread(&a, ReadAndRender, &first);
+  JoinThread(a);
   int alone = first.ok;
-  pthread_create(&a, NULL, ReadAndRender, &first);
-  pthread_create(&b, NULL, ReadAndRender, &second);
-  pthread_join(a, NULL);
-  pthread_join(b, NULL);
+  StartThread(&a, ReadAndRender, &first);
+  StartThread(&b, ReadAndRender, &second);
+  JoinThread(a);
+  JoinThread(b);
 
   int saved = 0;
-  pthread_create(&a, NULL, SaveTwice, &saved);
-  pthread_join(a, NULL);
+  StartThread(&a, SaveTwice, &saved);
+  JoinThread(a);
   free(bytes);
 
   int ok = alone && first.ok && second.ok && saved;

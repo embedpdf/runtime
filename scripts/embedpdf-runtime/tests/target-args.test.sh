@@ -4,9 +4,9 @@
 
 # Checks target-args.sh against the golden args.gn files in target-args/, on a
 # Linux and a Mac host. <target>.mac-host.gn replaces <target>.gn on a Mac. The
-# goldens hold the phone floors too: a floor decides which phones load the
-# library, so changing one in target-args.sh fails here until its goldens are
-# changed on purpose.
+# goldens hold the floors of the app libraries too (iOS, Android, macOS): a
+# floor decides which devices load the library, so changing one in
+# target-args.sh fails here until its goldens are changed on purpose.
 #
 # Usage: scripts/embedpdf-runtime/tests/target-args.test.sh
 

@@ -2,13 +2,15 @@
 # Copyright 2026 CloudPDF LTD
 # SPDX-License-Identifier: Apache-2.0
 
-# Makes the release's XCFramework from the iOS archives that
+# Makes the release's XCFramework from the Apple archives that
 # package-target.sh wrote, without building again
 # (docs/embedpdf/fork-ledger.md, rule release-contents):
-# EmbedPDFRuntime.xcframework.zip, ios-arm64 and ios-sim-arm64 as one
-# XCFramework at the zip's root: a Swift Package Manager binary target (url and
-# checksum) or a framework to drag in. Needs macOS with Xcode. It is checked
-# before it is written. run-target.sh uses it where it uses the archives.
+# EmbedPDFRuntime.xcframework.zip, one XCFramework at the zip's root with a
+# slice for iOS devices (ios-arm64), one for the iOS simulator (ios-sim-arm64)
+# and one for macOS (darwin-arm64 and darwin-x64 joined into one universal
+# library): a Swift Package Manager binary target (url and checksum) or a
+# framework to drag in. Needs macOS with Xcode. It is checked before it is
+# written. run-target.sh uses it where it uses the archives.
 #
 # Usage: package-xcframework.sh
 #   The archives are read from PDF_RUNTIME_ARTIFACT_DIR (default
@@ -32,11 +34,13 @@ BUNDLE_ID="com.embedpdf.runtime"
 VERSION="$(TZ=UTC git -C "$SOURCE_DIR" show -s --date=format-local:%Y.%m.%d --format=%cd HEAD |
   awk -F. '{ printf "%d.%d.%d", $1, $2, $3 }')"
 
-# The privacy manifest. The library tracks nothing and collects
-# no data. Of Apple's required-reason APIs it calls fstat, for the size of a
-# document the app opens by path, and stat, to tell font files from folders
-# when it looks for an installed font; both are in the file timestamp category
-# (DECLARED_SYMBOLS below).
+# The privacy manifest, the same in every slice. The library tracks nothing
+# and collects no data. Of Apple's required-reason APIs it calls fstat, for the
+# size of a document the app opens by path, and stat, to tell font files from
+# folders when it looks for an installed font; both are in the file timestamp
+# category (DECLARED_SYMBOLS below). Apple asks for the reasons in apps for
+# iOS, iPadOS, tvOS, visionOS and watchOS, not macOS; the macOS library calls
+# the same two for the same ends, and its slice says so too.
 write_privacy_manifest() {
   cat >"$1" <<'EOF'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -123,22 +127,25 @@ unpack() {
 }
 
 # The required-reason symbols the library imports must be the declared ones.
+# A name is compared without the suffix of a libSystem variant (x86_64 macOS
+# imports fstat as fstat$INODE64), a prefix with the whole symbol.
 check_required_reason_apis() {
   local binary="$1" imports symbol prefix uses=""
   local symbols=" $(echo $REQUIRED_REASON_SYMBOLS) "
-  imports="$(xcrun nm -u "$binary" | sed 's/^_//' | LC_ALL=C sort)"
+  imports="$(xcrun nm -u "$binary" | sed 's/^_//')"
   while read -r symbol; do
-    if [[ "$symbols" == *" $symbol "* ]]; then
-      uses+="${uses:+ }$symbol"
+    if [[ "$symbols" == *" ${symbol%%\$*} "* ]]; then
+      uses+="${symbol%%\$*}"$'\n'
       continue
     fi
     for prefix in $REQUIRED_REASON_PREFIXES; do
       if [[ "$symbol" == "$prefix"* ]]; then
-        uses+="${uses:+ }$symbol"
+        uses+="$symbol"$'\n'
         break
       fi
     done
   done <<<"$imports"
+  uses="$(printf '%s' "$uses" | LC_ALL=C sort -u | paste -sd' ' -)"
   if [[ "$uses" != "$DECLARED_SYMBOLS" ]]; then
     echo "$binary imports '$uses' of Apple's required-reason APIs; the privacy" \
       "manifest accounts for '$DECLARED_SYMBOLS'" >&2
@@ -146,36 +153,27 @@ check_required_reason_apis() {
   fi
 }
 
-# The framework of one iOS archive: Mach-O platform number (LC_BUILD_VERSION)
-# and the name Info.plist gives it.
-make_framework() {
-  local target="$1" platform_number="$2" platform_name="$3"
-  local archive="$STAGING/$target/archive"
-  local framework="$STAGING/$target/EmbedPDFRuntime.framework"
-  local binary="$framework/EmbedPDFRuntime"
-  local floor
-  floor="$("$SCRIPTS/archive-arg.sh" "$archive" ios_deployment_target)"
-
-  mkdir -p "$framework/Headers" "$framework/Modules"
-  cp "$archive/lib/libembedpdf.dylib" "$binary"
-  xcrun install_name_tool -id @rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime "$binary"
-  check_required_reason_apis "$binary"
-
-  # The library must be for this platform and need no newer system than the
-  # floor Info.plist states.
-  local build_version
+# The library must be for the platform with Mach-O number $2 (LC_BUILD_VERSION)
+# and need no newer system than the floor $3, which Info.plist states.
+check_build_version() {
+  local binary="$1" platform_number="$2" floor="$3" build_version
   build_version="$(xcrun otool -l "$binary" | awk '
     $1 == "cmd" { in_build = ($2 == "LC_BUILD_VERSION") }
     in_build && ($1 == "platform" || $1 == "minos") { printf "%s ", $2 }')"
   if [[ "$build_version" != "$platform_number $floor " ]]; then
-    echo "$target: LC_BUILD_VERSION platform, minos is '$build_version'," \
+    echo "$binary: LC_BUILD_VERSION platform, minos is '$build_version'," \
       "expected '$platform_number $floor'" >&2
     return 1
   fi
+}
 
-  # The C headers at the top of include/, in one module. include/cpp/ is C++
-  # only and reaches its headers with "../": it stays out.
-  cp "$archive"/include/*.h "$framework/Headers/"
+# Headers/ and Modules/ of a framework in $2, from the archive in $1: the C
+# headers at the top of include/, in one module. include/cpp/ is C++ only and
+# reaches its headers with "../": it stays out.
+write_module() {
+  local archive="$1" dir="$2"
+  mkdir -p "$dir/Headers" "$dir/Modules"
+  cp "$archive"/include/*.h "$dir/Headers/"
   {
     echo "// The EmbedPDF runtime's C API, as one module. Made by"
     echo "// scripts/embedpdf-runtime/package-xcframework.sh."
@@ -184,16 +182,22 @@ make_framework() {
     for header in "$archive"/include/*.h; do
       echo "#include \"$(basename "$header")\""
     done
-  } >"$framework/Headers/EmbedPDFRuntime.h"
-  cat >"$framework/Modules/module.modulemap" <<'EOF'
+  } >"$dir/Headers/EmbedPDFRuntime.h"
+  cat >"$dir/Modules/module.modulemap" <<'EOF'
 framework module EmbedPDFRuntime {
   umbrella header "EmbedPDFRuntime.h"
   export *
   module * { export * }
 }
 EOF
+}
 
-  cat >"$framework/Info.plist" <<EOF
+# A framework's Info.plist ($1): its platform's name ($2), and its floor ($4)
+# under the key the platform reads ($3: MinimumOSVersion on iOS,
+# LSMinimumSystemVersion on macOS).
+write_info_plist() {
+  local file="$1" platform_name="$2" floor_key="$3" floor="$4"
+  cat >"$file" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -218,14 +222,33 @@ EOF
 	<array>
 		<string>$platform_name</string>
 	</array>
-	<key>MinimumOSVersion</key>
+	<key>$floor_key</key>
 	<string>$floor</string>
 	<key>EmbedPDFRuntimeCommit</key>
 	<string>$SHA</string>
 </dict>
 </plist>
 EOF
-  plutil -lint "$framework/Info.plist" >/dev/null
+  plutil -lint "$file" >/dev/null
+}
+
+# The framework of one iOS archive: Mach-O platform number (LC_BUILD_VERSION)
+# and the name Info.plist gives it.
+make_framework() {
+  local target="$1" platform_number="$2" platform_name="$3"
+  local archive="$STAGING/$target/archive"
+  local framework="$STAGING/$target/EmbedPDFRuntime.framework"
+  local binary="$framework/EmbedPDFRuntime"
+  local floor
+  floor="$("$SCRIPTS/archive-arg.sh" "$archive" ios_deployment_target)"
+
+  mkdir -p "$framework"
+  cp "$archive/lib/libembedpdf.dylib" "$binary"
+  xcrun install_name_tool -id @rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime "$binary"
+  check_required_reason_apis "$binary"
+  check_build_version "$binary" "$platform_number" "$floor"
+  write_module "$archive" "$framework"
+  write_info_plist "$framework/Info.plist" "$platform_name" MinimumOSVersion "$floor"
   write_privacy_manifest "$framework/PrivacyInfo.xcprivacy"
   plutil -lint "$framework/PrivacyInfo.xcprivacy" >/dev/null
 
@@ -245,54 +268,125 @@ EOF
   echo "$target: EmbedPDFRuntime.framework, iOS $floor, $VERSION"
 }
 
+# The macOS framework: darwin-arm64 and darwin-x64 joined into one universal
+# library, in the versioned layout of a macOS framework (Versions/A, with
+# Versions/Current and the names at the top as symbolic links, which the zip
+# keeps). Both archives must be of the same floor and carry the same headers.
+make_macos_framework() {
+  local framework="$STAGING/macos/EmbedPDFRuntime.framework"
+  local version_dir="$framework/Versions/A"
+  local binary="$version_dir/EmbedPDFRuntime"
+  local target floor="" libraries=()
+  for target in darwin-arm64 darwin-x64; do
+    local archive="$STAGING/$target/archive" arch target_floor
+    case "$target" in
+      darwin-arm64) arch=arm64 ;;
+      darwin-x64) arch=x86_64 ;;
+    esac
+    target_floor="$("$SCRIPTS/archive-arg.sh" "$archive" mac_deployment_target)"
+    if [[ -n "$floor" && "$target_floor" != "$floor" ]]; then
+      echo "$target is built for macOS $target_floor, darwin-arm64 for $floor" >&2
+      return 1
+    fi
+    floor="$target_floor"
+    local library="$archive/lib/libembedpdf.dylib"
+    if [[ "$(xcrun lipo -archs "$library")" != "$arch" ]]; then
+      echo "$library is for $(xcrun lipo -archs "$library"), not $arch" >&2
+      return 1
+    fi
+    check_build_version "$library" 1 "$floor"
+    check_required_reason_apis "$library"
+    libraries+=("$library")
+  done
+  diff -r "$STAGING/darwin-arm64/archive/include" "$STAGING/darwin-x64/archive/include"
+
+  mkdir -p "$version_dir/Resources"
+  xcrun lipo -create "${libraries[@]}" -output "$binary"
+  xcrun install_name_tool -id @rpath/EmbedPDFRuntime.framework/Versions/A/EmbedPDFRuntime "$binary"
+  write_module "$STAGING/darwin-arm64/archive" "$version_dir"
+  write_info_plist "$version_dir/Resources/Info.plist" MacOSX LSMinimumSystemVersion "$floor"
+  write_privacy_manifest "$version_dir/Resources/PrivacyInfo.xcprivacy"
+  plutil -lint "$version_dir/Resources/PrivacyInfo.xcprivacy" >/dev/null
+  ln -s A "$framework/Versions/Current"
+  local name
+  for name in EmbedPDFRuntime Headers Modules Resources; do
+    ln -s "Versions/Current/$name" "$framework/$name"
+  done
+
+  # A new install name breaks the linker's ad hoc signature, and a Mac with
+  # Apple silicon loads no unsigned code: sign the framework again, ad hoc.
+  # The app signs it again when it embeds it.
+  codesign --force --sign - "$framework"
+  codesign --verify --strict "$framework"
+  echo "macos: EmbedPDFRuntime.framework ($(xcrun lipo -archs "$binary")), macOS $floor," \
+    "signed ad hoc, $VERSION"
+}
+
 # Checks that each slice imports as one module: from Objective-C with
-# modules, from C and C++ through the umbrella header, and from Swift.
-# run-target.sh links and runs the Swift program.
+# modules, from C and C++ through the umbrella header, and from Swift, for
+# each of its architectures. run-target.sh links and runs the Swift program.
 check_module() {
   local xcframework="$1" slice
   local cache="$STAGING/module-cache"
   for slice in "$xcframework"/*/EmbedPDFRuntime.framework; do
     local dir="${slice%/EmbedPDFRuntime.framework}"
-    local floor sdk triple
-    floor="$(plutil -extract MinimumOSVersion raw "$slice/Info.plist")"
-    if [[ "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$slice/Info.plist")" == iPhoneSimulator ]]; then
-      sdk=iphonesimulator
-      triple="arm64-apple-ios$floor-simulator"
-    else
-      sdk=iphoneos
-      triple="arm64-apple-ios$floor"
+    local info="$slice/Info.plist" floor sdk triples=()
+    if [[ -f "$slice/Resources/Info.plist" ]]; then
+      info="$slice/Resources/Info.plist"
     fi
-    echo '@import EmbedPDFRuntime;' |
-      xcrun --sdk "$sdk" clang -target "$triple" -fmodules -fmodules-cache-path="$cache" \
-        -F "$dir" -Wincomplete-umbrella -Werror -fsyntax-only -x objective-c -
-    local language
-    for language in c c++; do
-      echo '#include <EmbedPDFRuntime/EmbedPDFRuntime.h>' |
-        xcrun --sdk "$sdk" clang -target "$triple" -F "$dir" -Wall -Wextra -Werror \
-          -fsyntax-only -x "$language" -
+    case "$(plutil -extract CFBundleSupportedPlatforms.0 raw "$info")" in
+      iPhoneOS)
+        floor="$(plutil -extract MinimumOSVersion raw "$info")"
+        sdk=iphoneos triples=("arm64-apple-ios$floor")
+        ;;
+      iPhoneSimulator)
+        floor="$(plutil -extract MinimumOSVersion raw "$info")"
+        sdk=iphonesimulator triples=("arm64-apple-ios$floor-simulator")
+        ;;
+      MacOSX)
+        floor="$(plutil -extract LSMinimumSystemVersion raw "$info")"
+        sdk=macosx triples=("arm64-apple-macos$floor" "x86_64-apple-macos$floor")
+        ;;
+    esac
+    local triple
+    for triple in "${triples[@]}"; do
+      echo '@import EmbedPDFRuntime;' |
+        xcrun --sdk "$sdk" clang -target "$triple" -fmodules -fmodules-cache-path="$cache" \
+          -F "$dir" -Wincomplete-umbrella -Werror -fsyntax-only -x objective-c -
+      local language
+      for language in c c++; do
+        echo '#include <EmbedPDFRuntime/EmbedPDFRuntime.h>' |
+          xcrun --sdk "$sdk" clang -target "$triple" -F "$dir" -Wall -Wextra -Werror \
+            -fsyntax-only -x "$language" -
+      done
+      xcrun --sdk "$sdk" swiftc -typecheck -target "$triple" -F "$dir" \
+        -module-cache-path "$cache" "$SOURCE_DIR/testing/tools/epdf_run_target.swift"
+      echo "$(basename "$dir"): imports as one module for $triple (Objective-C, C, C++, Swift)"
     done
-    xcrun --sdk "$sdk" swiftc -typecheck -target "$triple" -F "$dir" \
-      -module-cache-path "$cache" "$SOURCE_DIR/testing/tools/epdf_run_target.swift"
-    echo "$(basename "$dir"): imports as one module for $triple (Objective-C, C, C++, Swift)"
   done
 }
 
 package_xcframework() {
   local package="EmbedPDFRuntime.xcframework.zip"
-  unpack ios-arm64
-  unpack ios-sim-arm64
+  local target
+  for target in ios-arm64 ios-sim-arm64 darwin-arm64 darwin-x64; do
+    unpack "$target"
+  done
   make_framework ios-arm64 2 iPhoneOS
   make_framework ios-sim-arm64 7 iPhoneSimulator
+  make_macos_framework
 
   local xcframework="$STAGING/EmbedPDFRuntime.xcframework"
   xcodebuild -create-xcframework \
     -framework "$STAGING/ios-arm64/EmbedPDFRuntime.framework" \
     -framework "$STAGING/ios-sim-arm64/EmbedPDFRuntime.framework" \
+    -framework "$STAGING/macos/EmbedPDFRuntime.framework" \
     -output "$xcframework" >/dev/null
   check_module "$xcframework"
 
   # Swift Package Manager wants the XCFramework at the zip's root; its
-  # checksum is the zip's SHA-256.
+  # checksum is the zip's SHA-256. -y keeps the macOS framework's symbolic
+  # links.
   rm -f "$ARTIFACT_DIR/$package"
   (cd "$STAGING" && zip -q -r -y -X "$ARTIFACT_DIR/$package" EmbedPDFRuntime.xcframework)
   echo "$ARTIFACT_DIR/$package sha256 $(shasum -a 256 "$ARTIFACT_DIR/$package" | cut -d' ' -f1)"
