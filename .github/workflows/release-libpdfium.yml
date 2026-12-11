@@ -103,6 +103,11 @@ jobs:
         shell: bash
         run: python3 scripts/embedpdf-runtime/tests/write-manifest.test.py
 
+      # run-target.sh's time limits: no stop or cleanup waits without one.
+      - name: Test the time limits
+        shell: bash
+        run: scripts/embedpdf-runtime/tests/time-limits.test.sh
+
       - uses: actions/upload-artifact@v6
         with:
           name: upstream-gate
@@ -457,8 +462,9 @@ jobs:
       - name: Run target
         shell: bash
         run: scripts/embedpdf-runtime/run-target.sh "${{ matrix.target }}"
+      # Also when the row is cancelled, as at the job's limit.
       - name: Upload emulator log
-        if: failure() && matrix.target == 'android-x64'
+        if: (failure() || cancelled()) && matrix.target == 'android-x64'
         uses: actions/upload-artifact@v6
         with:
           name: run-${{ matrix.target }}-emulator-log

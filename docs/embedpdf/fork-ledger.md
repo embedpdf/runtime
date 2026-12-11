@@ -732,7 +732,7 @@ per target. A release is named by its commit, and its tests ran on that commit's
 a run start at different times and a re-run later still, so a file of another commit would ship
 code nothing tested under the release's name.
 **Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
-`release-file-commit.py`, `write-manifest.sh`, `run-target.sh`, `target-args.sh`,
+`release-file-commit.py`, `write-manifest.sh`, `run-target.sh`, `time-limits.sh`, `target-args.sh`,
 `testing/tools/epdf_run_target.c` and `epdf_run_target.swift`, and the `upstream-gate`, `apple`,
 `run` and `release` jobs of `release-libpdfium.yml`: every job checks out the commit the gate job
 checked out.
@@ -751,7 +751,10 @@ import only kernel32, user32, gdi32, advapi32 and bcrypt, read with the `llvm-ob
 with the runner's clang. The C program then runs if the machine's CPU, as `IsWow64Process2` gives
 it, is the row's: asked another way, an emulated process gets the emulated CPU. Every row but
 `ios-arm64` and `android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target
-fails the row.
+fails the row. Each run of the program, and every command that stops or removes what
+`run-target.sh` started, has a time limit, then TERM, then KILL (`time-limits.sh`,
+`tests/time-limits.test.sh` in the release gate): a hang there ends with a message long before its
+job's limit, and a stop that needed KILL says so and leaves the row's result as it was.
 `write-manifest.sh` writes no manifest without the XCFramework, nor with a file of another commit
 or a second archive of a target (`tests/write-manifest.test.py`, in the release gate).
 **When upstream touches this.** A new public header joins the module: the umbrella header lists
