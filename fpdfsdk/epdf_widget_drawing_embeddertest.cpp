@@ -909,7 +909,11 @@ TEST_F(EPDFWidgetDrawingEmbedderTest, SetsReadsAndClearsAnIcon) {
   ASSERT_TRUE(EPDFAnnot_GenerateFormFieldAP(button.get()));
   appearance = AppearanceOf(button.get());
   EXPECT_EQ("q\nQ\n", StreamBytes(appearance.Get()));
-  EXPECT_FALSE(appearance->GetDict()->KeyExist("Resources"));
+  // Its resources name nothing: the icon is no longer reached from it.
+  RetainPtr<const CPDF_Dictionary> resources =
+      appearance->GetDict()->GetDictFor("Resources");
+  ASSERT_TRUE(resources);
+  EXPECT_TRUE(resources->IsEmpty());
   EXPECT_EQ(0u, DrawnIconNumber(button.get()));
   EXPECT_EQ(kWhite, ShownColorAt(page_.get(), 150, 250));
   // Clearing what isn't there succeeds and writes nothing.

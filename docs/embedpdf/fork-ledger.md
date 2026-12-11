@@ -384,6 +384,12 @@ resources. It takes nothing that is about the old drawing: the rest of that stre
 resources is left, so what it named is in no file saved in full afterwards. And a reference under
 `/R` or `/D` that named a replaced stream names the new one, whether that entry is one stream or a
 dictionary of states, and whatever `/N` is. A rollover or pressed appearance made apart stays.
+Every appearance stream a form drawer makes holds `/Resources`, an empty one when its drawing
+names nothing (a box, a check box or radio button state): Acrobat fails to check a signature
+whose field's appearance has none ("Expected a dict object"). A box an older runtime drew has
+none, so `EPDFSig_Prepare` gives the widget it signs a new stream with the same drawing when its
+normal appearance is one stream without `/Resources` (`GiveNormalAppearanceResources`): an empty
+`/Resources` when the drawing names nothing, else a copy of its page's, which it was read with.
 Before a form drawer replaces an appearance, a
 widget whose `/AP` is an indirect object gets a copy of its own (`OwnAppearanceDict`), and
 `epdf_annot.cpp` does the same for `/MK` and `/BS` before a setter writes one (`OwnMKForWriting`
