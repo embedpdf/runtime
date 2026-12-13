@@ -740,18 +740,8 @@ EPDFDoc_ExportDictCanonicalToOwnedBuffer(FPDF_DOCUMENT document,
                                          uint32_t objnum,
                                          FPDF_BYTESTRING deep_keys,
                                          FPDF_BYTESTRING skip_keys,
+                                         FPDF_BYTESTRING skip_metadata_strings,
                                          unsigned long* out_size) {
-  return EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
-      document, objnum, deep_keys, skip_keys, nullptr, out_size);
-}
-
-FPDF_EXPORT void* FPDF_CALLCONV EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
-    FPDF_DOCUMENT document,
-    uint32_t objnum,
-    FPDF_BYTESTRING deep_keys,
-    FPDF_BYTESTRING skip_keys,
-    FPDF_BYTESTRING skip_metadata_strings,
-    unsigned long* out_size) {
   if (out_size) {
     *out_size = 0;
   }

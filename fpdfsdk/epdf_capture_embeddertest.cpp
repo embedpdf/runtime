@@ -213,24 +213,15 @@ std::vector<uint8_t> ExportDict(FPDF_DOCUMENT doc,
   return Take(buffer, size);
 }
 
-std::vector<uint8_t> CanonicalDict(FPDF_DOCUMENT doc,
-                                   uint32_t objnum,
-                                   const char* deep_keys,
-                                   const char* skip_keys) {
+std::vector<uint8_t> CanonicalDict(
+    FPDF_DOCUMENT doc,
+    uint32_t objnum,
+    const char* deep_keys,
+    const char* skip_keys,
+    const char* skip_metadata_strings = nullptr) {
   unsigned long size = 0;
   void* buffer = EPDFDoc_ExportDictCanonicalToOwnedBuffer(
-      doc, objnum, deep_keys, skip_keys, &size);
-  return Take(buffer, size);
-}
-
-std::vector<uint8_t> FilteredDict(FPDF_DOCUMENT doc,
-                                  uint32_t objnum,
-                                  const char* metadata_keys,
-                                  const char* deep_keys = nullptr,
-                                  const char* skip_keys = nullptr) {
-  unsigned long size = 0;
-  void* buffer = EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
-      doc, objnum, deep_keys, skip_keys, metadata_keys, &size);
+      doc, objnum, deep_keys, skip_keys, skip_metadata_strings, &size);
   return Take(buffer, size);
 }
 
@@ -238,7 +229,7 @@ std::vector<uint8_t> UndoGuard(FPDF_DOCUMENT doc,
                                uint32_t objnum,
                                const char* deep_keys = nullptr,
                                const char* skip_keys = nullptr) {
-  return FilteredDict(doc, objnum, "UpdatedBy", deep_keys, skip_keys);
+  return CanonicalDict(doc, objnum, deep_keys, skip_keys, "UpdatedBy");
 }
 
 bool ImportDict(FPDF_DOCUMENT doc, const std::vector<uint8_t>& capture) {
@@ -851,24 +842,25 @@ TEST_F(EPDFCaptureEmbedderTest, CallerChoosesTheMetadataStrings) {
   metadata->SetNewFor<CPDF_String>("Vendor", "one");
   metadata->SetNewFor<CPDF_String>("Other", "two");
   EXPECT_NE(absent, UndoGuard(doc, kFileSquare));
-  EXPECT_EQ(absent, FilteredDict(doc, kFileSquare, " Vendor  Other "));
-  const auto all = CanonicalDict(doc, kFileSquare, nullptr, nullptr);
-  const char* const no_keys[] = {nullptr, "", "  "};
-  for (const char* keys : no_keys) {
-    EXPECT_EQ(all, FilteredDict(doc, kFileSquare, keys));
-  }
+  auto capture = [doc](const char* keys) {
+    return CanonicalDict(doc, kFileSquare, nullptr, nullptr, keys);
+  };
+  EXPECT_EQ(absent, capture(" Vendor  Other "));
+  const auto all = capture(nullptr);
+  EXPECT_NE(absent, all);
+  EXPECT_EQ(all, capture(""));
+  EXPECT_EQ(all, capture("  "));
   metadata->SetNewFor<CPDF_Number>("SchemaVersion", 1);
-  const auto schema = FilteredDict(doc, kFileSquare, "Vendor Other");
+  const auto schema = capture("Vendor Other");
   EXPECT_NE(absent, schema);
   metadata->SetNewFor<CPDF_String>("UpdatedBy", "Ann");
-  EXPECT_NE(schema, FilteredDict(doc, kFileSquare, "Vendor Other"));
-  EXPECT_EQ(schema, FilteredDict(doc, kFileSquare, "Vendor UpdatedBy Other"));
+  EXPECT_NE(schema, capture("Vendor Other"));
+  EXPECT_EQ(schema, capture("Vendor UpdatedBy Other"));
   // Malformed data remains visible, including a non-string under a named key.
   metadata->SetNewFor<CPDF_Number>("UpdatedBy", 1);
-  EXPECT_NE(schema, FilteredDict(doc, kFileSquare, "Vendor UpdatedBy Other"));
+  EXPECT_NE(schema, capture("Vendor UpdatedBy Other"));
   WritableDict(doc, kFileSquare)->SetNewFor<CPDF_Number>("EMBD_Metadata", 7);
-  EXPECT_EQ(CanonicalDict(doc, kFileSquare, nullptr, nullptr),
-            UndoGuard(doc, kFileSquare));
+  EXPECT_EQ(capture(nullptr), UndoGuard(doc, kFileSquare));
   ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
   EXPECT_EQ(count, LayerOf(doc)->GetPromotedObjectCount());
 }

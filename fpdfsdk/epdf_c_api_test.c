@@ -231,7 +231,6 @@ int CheckEmbedPDFCApi(void) {
   CHK(EPDFAttachment_ExportRawToOwnedBuffer);
   CHK(EPDFAttachment_ImportRaw);
   CHK(EPDFDoc_ExportDictCanonicalToOwnedBuffer);
-  CHK(EPDFDoc_ExportDictCanonicalToOwnedBufferEx);
   CHK(EPDFDoc_ExportDictRawToOwnedBuffer);
   CHK(EPDFDoc_ImportDictRaw);
   CHK(EPDFForm_ExportFieldRawToOwnedBuffer);
