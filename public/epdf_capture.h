@@ -95,6 +95,22 @@ EPDFDoc_ExportDictCanonicalToOwnedBuffer(FPDF_DOCUMENT document,
                                          unsigned long* out_size);
 
 // Experimental EmbedPDF Extension API.
+// As EPDFDoc_ExportDictCanonicalToOwnedBuffer(), also skipping the named
+// string entries of an annotation's /EMBD_Metadata (space-separated keys,
+// NULL or empty for none). Applies to an annotation at |objnum| and, for a
+// page with Annots in |deep_keys|, to members of its /Annots. Widgets and
+// other objects keep all their metadata. With a nonempty list, annotation
+// metadata compares by value even when indirect, and an empty dictionary
+// counts as absent. The document and raw captures keep every key.
+FPDF_EXPORT void* FPDF_CALLCONV EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
+    FPDF_DOCUMENT document,
+    uint32_t objnum,
+    FPDF_BYTESTRING deep_keys,
+    FPDF_BYTESTRING skip_keys,
+    FPDF_BYTESTRING skip_annot_metadata_strings,
+    unsigned long* out_size);
+
+// Experimental EmbedPDF Extension API.
 // Puts the dictionary of |capture| back as it was: the objects under its deep
 // keys where the layer holds no version, then exactly the keys it held, with
 // their values. A dictionary that is gone (a save dropped it once nothing

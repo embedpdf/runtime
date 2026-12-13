@@ -223,6 +223,24 @@ std::vector<uint8_t> CanonicalDict(FPDF_DOCUMENT doc,
   return Take(buffer, size);
 }
 
+std::vector<uint8_t> FilteredDict(FPDF_DOCUMENT doc,
+                                  uint32_t objnum,
+                                  const char* metadata_keys,
+                                  const char* deep_keys = nullptr,
+                                  const char* skip_keys = nullptr) {
+  unsigned long size = 0;
+  void* buffer = EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
+      doc, objnum, deep_keys, skip_keys, metadata_keys, &size);
+  return Take(buffer, size);
+}
+
+std::vector<uint8_t> UndoGuard(FPDF_DOCUMENT doc,
+                               uint32_t objnum,
+                               const char* deep_keys = nullptr,
+                               const char* skip_keys = nullptr) {
+  return FilteredDict(doc, objnum, "UpdatedBy", deep_keys, skip_keys);
+}
+
 bool ImportDict(FPDF_DOCUMENT doc, const std::vector<uint8_t>& capture) {
   return EPDFDoc_ImportDictRaw(doc, capture.data(),
                                static_cast<unsigned long>(capture.size()));
@@ -694,6 +712,74 @@ TEST_F(EPDFCaptureEmbedderTest, CanonicalBytesChangeOnlyWithWhatReads) {
             CanonicalDict(reopened.get(), 4, "Annots", "Parent Rotate"));
 }
 
+// Bob undoes his move of Ann's square. Only the editor differs. Ann can
+// still undo her earlier edit, and its raw capture still restores her name.
+TEST_F(EPDFCaptureEmbedderTest, UndoGuardIgnoresOnlyTheEditor) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  FPDF_DOCUMENT doc = layer.get();
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  ASSERT_TRUE(CreateSquare(doc, 1, 20));
+  auto metadata =
+      WritableDict(doc, 20)->SetNewFor<CPDF_Dictionary>("EMBD_Metadata");
+  metadata->SetNewFor<CPDF_String>("UpdatedBy", "Ann");
+  metadata->SetNewFor<CPDF_String>("UserID", "Ann");
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(doc));
+  // Reopen computes the file hash. Include it in both raw captures.
+  unsigned char sha256[32] = {};
+  ASSERT_TRUE(EPDFLayer_GetBaseSha256(doc, sha256));
+  const auto raw = ExportDict(doc, 20, "AP");
+  const auto canonical = CanonicalDict(doc, 20, nullptr, nullptr);
+  const auto guard = UndoGuard(doc, 20);
+  const auto page_guard = [](FPDF_DOCUMENT document) {
+    return UndoGuard(document, 4, "Annots Contents Resources", "Parent Rotate");
+  };
+  const auto page = page_guard(doc);
+  ASSERT_FALSE(guard.empty());
+  ASSERT_FALSE(page.empty());
+  EXPECT_EQ(raw, ExportDict(doc, 20, "AP"));
+
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  WritableDict(doc, 20)
+      ->GetMutableDictFor("EMBD_Metadata")
+      ->SetNewFor<CPDF_String>("UpdatedBy", "Bob");
+  ASSERT_TRUE(EPDFDoc_SetPageRotationByObjectNumber(doc, 4, 1));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(doc));
+  EXPECT_EQ(guard, UndoGuard(doc, 20));
+  EXPECT_EQ(page, page_guard(doc));
+  EXPECT_NE(raw, ExportDict(doc, 20, "AP"));
+  EXPECT_NE(canonical, CanonicalDict(doc, 20, nullptr, nullptr));
+  ScopedFPDFDocument reopened = Reopen(doc);
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(page, page_guard(reopened.get()));
+
+  for (const char* key : {"UserID", "CreatedBy", "GroupID", "CustomJSON",
+                          "ImportedBy", "VendorKey"}) {
+    SCOPED_TRACE(key);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+    WritableDict(doc, 20)
+        ->GetMutableDictFor("EMBD_Metadata")
+        ->SetNewFor<CPDF_String>(key, "changed");
+    EXPECT_NE(guard, UndoGuard(doc, 20));
+    EXPECT_NE(page, page_guard(doc));
+    ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
+  }
+  for (const char* key : {"M", "Contents", "UpdatedBy"}) {
+    SCOPED_TRACE(key);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+    WritableDict(doc, 20)->SetNewFor<CPDF_String>(key, "changed");
+    EXPECT_NE(guard, UndoGuard(doc, 20));
+    ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
+  }
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  ASSERT_TRUE(Recolor(doc, 20, 1, 0, 0));
+  EXPECT_NE(page, page_guard(doc));
+  ASSERT_TRUE(ImportDict(doc, raw));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(doc));
+  EXPECT_EQ(raw, ExportDict(doc, 20, "AP"));
+  EXPECT_EQ(canonical, CanonicalDict(doc, 20, nullptr, nullptr));
+}
+
 // Two annotations can refer to the same metadata. A write belongs to one
 // annotation, including when it removes a key. Aborting the write must
 // restore the shared reference and its original contents.
@@ -714,6 +800,11 @@ TEST_F(EPDFCaptureEmbedderTest, MetadataWritesLeaveOtherAnnotationsAlone) {
   ASSERT_TRUE(EPDFLayer_CommitTransaction(doc));
   const auto raw = ExportDict(doc, kFileSquare, "EMBD_Metadata");
   ASSERT_FALSE(raw.empty());
+  const auto square = UndoGuard(doc, kFileSquare);
+  const auto page = UndoGuard(doc, 3, "Annots");
+  ASSERT_FALSE(square.empty());
+  ASSERT_FALSE(page.empty());
+  EXPECT_EQ(raw, ExportDict(doc, kFileSquare, "EMBD_Metadata"));
   EXPECT_EQ(number, RefOf(doc, kFileSquare, "EMBD_Metadata"));
   for (bool clear : {false, true}) {
     SCOPED_TRACE(clear);
@@ -737,9 +828,116 @@ TEST_F(EPDFCaptureEmbedderTest, MetadataWritesLeaveOtherAnnotationsAlone) {
     ASSERT_TRUE(changed);
     EXPECT_EQ("Ann", changed->GetByteStringFor("UserID"));
     EXPECT_EQ(clear ? "" : "Bob", changed->GetByteStringFor("UpdatedBy"));
+    EXPECT_EQ(square, UndoGuard(doc, kFileSquare));
+    EXPECT_EQ(page, UndoGuard(doc, 3, "Annots"));
     ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
     EXPECT_EQ(raw, ExportDict(doc, kFileSquare, "EMBD_Metadata"));
   }
+}
+
+TEST_F(EPDFCaptureEmbedderTest, CallerChoosesTheMetadataStrings) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  FPDF_DOCUMENT doc = layer.get();
+  EXPECT_TRUE(UndoGuard(doc, 0).empty());
+  EXPECT_TRUE(UndoGuard(doc, kFileSquareAp).empty());
+  const auto absent = UndoGuard(doc, kFileSquare);
+  ASSERT_FALSE(absent.empty());
+  const size_t count = LayerOf(doc)->GetPromotedObjectCount();
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  auto metadata = WritableDict(doc, kFileSquare)
+                      ->SetNewFor<CPDF_Dictionary>("EMBD_Metadata");
+  EXPECT_EQ(absent, UndoGuard(doc, kFileSquare));
+  metadata->SetNewFor<CPDF_String>("Vendor", "one");
+  metadata->SetNewFor<CPDF_String>("Other", "two");
+  EXPECT_NE(absent, UndoGuard(doc, kFileSquare));
+  EXPECT_EQ(absent, FilteredDict(doc, kFileSquare, " Vendor  Other "));
+  const auto all = CanonicalDict(doc, kFileSquare, nullptr, nullptr);
+  const char* const no_keys[] = {nullptr, "", "  "};
+  for (const char* keys : no_keys) {
+    EXPECT_EQ(all, FilteredDict(doc, kFileSquare, keys));
+  }
+  metadata->SetNewFor<CPDF_Number>("SchemaVersion", 1);
+  const auto schema = FilteredDict(doc, kFileSquare, "Vendor Other");
+  EXPECT_NE(absent, schema);
+  metadata->SetNewFor<CPDF_String>("UpdatedBy", "Ann");
+  EXPECT_NE(schema, FilteredDict(doc, kFileSquare, "Vendor Other"));
+  EXPECT_EQ(schema, FilteredDict(doc, kFileSquare, "Vendor UpdatedBy Other"));
+  // Malformed data remains visible, including a non-string under a named key.
+  metadata->SetNewFor<CPDF_Number>("UpdatedBy", 1);
+  EXPECT_NE(schema, FilteredDict(doc, kFileSquare, "Vendor UpdatedBy Other"));
+  WritableDict(doc, kFileSquare)->SetNewFor<CPDF_Number>("EMBD_Metadata", 7);
+  EXPECT_EQ(CanonicalDict(doc, kFileSquare, nullptr, nullptr),
+            UndoGuard(doc, kFileSquare));
+  ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
+  EXPECT_EQ(count, LayerOf(doc)->GetPromotedObjectCount());
+}
+
+// The annotation array and its members can each be direct or indirect. A
+// resource with the same keys and a merged widget keep their own metadata.
+TEST_F(EPDFCaptureEmbedderTest, PageFilterIsLimitedToItsAnnotations) {
+  for (bool indirect : {false, true}) {
+    SCOPED_TRACE(indirect);
+    ScopedFPDFDocument layer = OpenLayer();
+    ASSERT_TRUE(layer);
+    FPDF_DOCUMENT doc = layer.get();
+    CPDF_Document* pdf = CPDFDocumentFromFPDFDocument(doc);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+    auto page = WritableDict(doc, 4);
+    auto annots = page->SetNewFor<CPDF_Array>("Annots");
+    auto inline_note = annots->AppendNew<CPDF_Dictionary>();
+    inline_note->SetNewFor<CPDF_Name>("Subtype", "Text");
+    inline_note->SetRectFor("Rect", CFX_FloatRect(1, 2, 10, 20));
+    annots->AppendNew<CPDF_Reference>(pdf, kMergedField);
+    if (indirect) {
+      page->ConvertToIndirectObjectFor("Annots", pdf);
+    }
+    auto resource = pdf->NewIndirect<CPDF_Dictionary>();
+    resource->SetNewFor<CPDF_Name>("Subtype", "Text");
+    page->GetMutableDictFor("Resources")
+        ->SetNewFor<CPDF_Reference>("Vendor", pdf, resource->GetObjNum());
+    auto widget = WritableDict(doc, kMergedField);
+    auto field = WritableDict(doc, kChildField);
+    const auto before = UndoGuard(doc, 4, "Resources Annots");
+    const auto field_before = UndoGuard(doc, kChildField);
+    ASSERT_FALSE(before.empty());
+    auto stamp = [](CPDF_Dictionary* dict) {
+      dict->SetNewFor<CPDF_Dictionary>("EMBD_Metadata")
+          ->SetNewFor<CPDF_String>("UpdatedBy", "Bob");
+    };
+    stamp(inline_note.Get());
+    EXPECT_EQ(before, UndoGuard(doc, 4, "Resources Annots"));
+    stamp(resource.Get());
+    EXPECT_NE(before, UndoGuard(doc, 4, "Resources Annots"));
+    resource->RemoveFor("EMBD_Metadata");
+    stamp(widget.Get());
+    EXPECT_NE(before, UndoGuard(doc, 4, "Resources Annots"));
+    EXPECT_EQ(CanonicalDict(doc, kMergedField, nullptr, nullptr),
+              UndoGuard(doc, kMergedField));
+    stamp(field.Get());
+    EXPECT_NE(field_before, UndoGuard(doc, kChildField));
+    ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
+  }
+}
+
+// An indirect string reached only by a skipped key goes away with that key.
+// The same string under another key must still be followed.
+TEST_F(EPDFCaptureEmbedderTest, FollowsOnlyRetainedMetadataReferences) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  FPDF_DOCUMENT doc = layer.get();
+  CPDF_Document* pdf = CPDFDocumentFromFPDFDocument(doc);
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  auto editor = pdf->NewIndirect<CPDF_String>("Bob");
+  const uint32_t number = editor->GetObjNum();
+  auto metadata = WritableDict(doc, kFileSquare)
+                      ->SetNewFor<CPDF_Dictionary>("EMBD_Metadata");
+  metadata->SetNewFor<CPDF_Reference>("UpdatedBy", pdf, number);
+  EXPECT_TRUE(HoldsObject(CanonicalDict(doc, 3, "Annots", nullptr), number));
+  EXPECT_FALSE(HoldsObject(UndoGuard(doc, 3, "Annots"), number));
+  metadata->SetNewFor<CPDF_Reference>("Other", pdf, number);
+  EXPECT_TRUE(HoldsObject(UndoGuard(doc, 3, "Annots"), number));
+  ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
 }
 
 // A dictionary captured before an update comes back exactly: every key as it
