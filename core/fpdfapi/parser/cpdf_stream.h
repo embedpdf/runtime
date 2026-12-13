@@ -11,10 +11,9 @@
 
 #include <memory>
 #include <set>
-#include <variant>
 
 #include "core/fpdfapi/parser/cpdf_object.h"
-#include "core/fxcrt/cfx_shared_bytes.h"
+#include "core/fxcrt/cfx_read_only_span_stream.h"
 #include "core/fxcrt/data_vector.h"
 #include "core/fxcrt/fx_string_wrappers.h"
 #include "core/fxcrt/retain_ptr.h"
@@ -42,16 +41,16 @@ class CPDF_Stream final : public CPDF_Object {
                const CPDF_WriteContext* context) const override;
 
   size_t GetRawSize() const;
-  // Can only be called when stream is memory-based.
-  // This is meant to be used by CPDF_StreamAcc only.
-  // Other callers should use CPDF_StreamAcc to access data in all cases.
-  pdfium::span<const uint8_t> GetInMemoryRawData() const;
 
   // Copies span or stream into internally-owned buffer.
   void SetData(pdfium::span<const uint8_t> pData);
   void SetDataFromStringstream(fxcrt::ostringstream* stream);
 
   void TakeData(DataVector<uint8_t> data);
+
+  // Creates a read only snapshot of the full stream data. If either the stream
+  // is empty or cannot be read, then this function returns nullptr.
+  RetainPtr<CFX_ReadOnlySpanStream> SnapshotData() const;
 
   // Set data and remove "Filter" and "DecodeParms" fields from stream
   // dictionary. Copies span or stream into internally-owned buffer.
@@ -60,24 +59,14 @@ class CPDF_Stream final : public CPDF_Object {
 
   void InitStreamFromFile(RetainPtr<IFX_SeekableReadStream> file);
 
-  // Can only be called when a stream is not memory-based.
-  DataVector<uint8_t> ReadAllRawData() const;
-
-  bool IsFileBased() const {
-    return std::holds_alternative<RetainPtr<IFX_SeekableReadStream>>(data_);
-  }
-  // EmbedPDF(layer-door, layer-save): the read-only view a file-based
-  // stream's bytes live in (null for memory-based data). Two streams with the
-  // same view hold the same bytes; SetData() replaces the view with owned
-  // memory.
+  // EmbedPDF(layer-door, layer-save): the read-only stream this stream's bytes
+  // live in, parsed or written. Two streams with the same view hold the same
+  // bytes; SetData() and TakeData() give the stream a new one.
   RetainPtr<IFX_SeekableReadStream> BackingView() const;
   // EmbedPDF(layer-save): raw (still-encoded) bytes
-  // [offset, offset + buffer.size()), from memory or from the view, without
-  // loading the whole stream.
+  // [offset, offset + buffer.size()), from the view, without loading the
+  // whole stream.
   bool ReadRawBlock(pdfium::span<uint8_t> buffer, FX_FILESIZE offset) const;
-  bool IsMemoryBased() const {
-    return std::holds_alternative<RetainPtr<const CFX_SharedBytes>>(data_);
-  }
   bool HasFilter() const;
 
  private:
@@ -100,9 +89,6 @@ class CPDF_Stream final : public CPDF_Object {
   // Takes `data`.
   // `dict` must be non-null and be a direct object.
   CPDF_Stream(DataVector<uint8_t> data, RetainPtr<CPDF_Dictionary> dict);
-  // EmbedPDF(layer-door): shares `bytes` (a copy's source's). `dict` as above.
-  CPDF_Stream(RetainPtr<const CFX_SharedBytes> bytes,
-              RetainPtr<CPDF_Dictionary> dict);
   ~CPDF_Stream() override;
 
   const CPDF_Dictionary* GetDictInternal() const override;
@@ -118,13 +104,7 @@ class CPDF_Stream final : public CPDF_Object {
 
   void SetLengthInDict(int length);
 
-  // EmbedPDF(layer-door): in-memory bytes are shared and immutable
-  // (CFX_SharedBytes): a copy for a holder shares them, and SetData() and
-  // TakeData() give this stream a new buffer instead of writing into the
-  // shared one.
-  std::variant<RetainPtr<IFX_SeekableReadStream>,
-               RetainPtr<const CFX_SharedBytes>>
-      data_;
+  RetainPtr<IFX_SeekableReadStream> data_;
   RetainPtr<CPDF_Dictionary> dict_;
 };
 

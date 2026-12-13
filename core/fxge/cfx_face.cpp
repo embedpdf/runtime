@@ -49,7 +49,7 @@
 #if defined(PDF_ENABLE_FONTATIONS)
 #include "core/fxge/skrifa/src/main.rs.h"
 #include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
-#include "third_party/rust/chromium_crates_io/vendor/cxx-v1/include/cxx.h"
+#include "third_party/rust/chromium_crates_io/vendor/cxx-v1/include/cxx.h"  // nogncheck
 #endif
 
 namespace {
@@ -262,10 +262,16 @@ struct ConvertedFTOutline {
   std::vector<unsigned short> contours;
 };
 
-FT_Vector ToFTVector(const skrifa::Point& p, const CFX_Matrix& scaled_matrix) {
+std::optional<FT_Vector> ToFTVector(const skrifa::Point& p,
+                                    const CFX_Matrix& scaled_matrix) {
   CFX_PointF pt = scaled_matrix.Transform(ToCFXPointF(p));
-  return {static_cast<FT_Pos>(std::round(pt.x)),
-          static_cast<FT_Pos>(std::round(pt.y))};
+  const float x = std::round(pt.x);
+  const float y = std::round(pt.y);
+  if (!pdfium::IsValueInRangeForNumericType<FT_Pos>(x) ||
+      !pdfium::IsValueInRangeForNumericType<FT_Pos>(y)) {
+    return std::nullopt;
+  }
+  return FT_Vector{static_cast<FT_Pos>(x), static_cast<FT_Pos>(y)};
 }
 
 ConvertedFTOutline ConvertToFTOutline(const skrifa::Outline& outline,
@@ -286,8 +292,12 @@ ConvertedFTOutline ConvertToFTOutline(const skrifa::Outline& outline,
         if (!CloseContours(result.points, result.contours)) {
           return {};
         }
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        std::optional<FT_Vector> pt =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        if (!pt.has_value()) {
+          return {};
+        }
+        result.points.push_back(*pt);
         result.tags.push_back(FT_CURVE_TAG_ON);
         break;
       }
@@ -295,8 +305,12 @@ ConvertedFTOutline ConvertToFTOutline(const skrifa::Outline& outline,
         if (point_idx >= outline.points.size()) {
           break;
         }
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        std::optional<FT_Vector> pt =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        if (!pt.has_value()) {
+          return {};
+        }
+        result.points.push_back(*pt);
         result.tags.push_back(FT_CURVE_TAG_ON);
         break;
       }
@@ -304,12 +318,17 @@ ConvertedFTOutline ConvertToFTOutline(const skrifa::Outline& outline,
         if (point_idx + 1 >= outline.points.size()) {
           break;
         }
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        std::optional<FT_Vector> c0 =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        std::optional<FT_Vector> pt =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        if (!c0.has_value() || !pt.has_value()) {
+          return {};
+        }
+        result.points.push_back(*c0);
         result.tags.push_back(FT_CURVE_TAG_CONIC);
 
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        result.points.push_back(*pt);
         result.tags.push_back(FT_CURVE_TAG_ON);
         break;
       }
@@ -317,16 +336,22 @@ ConvertedFTOutline ConvertToFTOutline(const skrifa::Outline& outline,
         if (point_idx + 2 >= outline.points.size()) {
           break;
         }
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        std::optional<FT_Vector> c0 =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        std::optional<FT_Vector> c1 =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        std::optional<FT_Vector> pt =
+            ToFTVector(outline.points[point_idx++], scaled_matrix);
+        if (!c0.has_value() || !c1.has_value() || !pt.has_value()) {
+          return {};
+        }
+        result.points.push_back(*c0);
         result.tags.push_back(FT_CURVE_TAG_CUBIC);
 
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        result.points.push_back(*c1);
         result.tags.push_back(FT_CURVE_TAG_CUBIC);
 
-        result.points.push_back(
-            ToFTVector(outline.points[point_idx++], scaled_matrix));
+        result.points.push_back(*pt);
         result.tags.push_back(FT_CURVE_TAG_ON);
         break;
       }
@@ -463,6 +488,38 @@ FT_Render_Mode FtRenderModeFromFontAntiAliasingMode(
       return FT_RENDER_MODE_LCD;
   }
   NOTREACHED();
+}
+
+constexpr float kFTMatrixScale = 65536.0f / 64.0f;
+
+// Converts `matrix` (with optional synthetic italic skew from `subst_font`)
+// into a FreeType 16.16 fixed-point `FT_Matrix`. Validates every component
+// against 32-bit signed range for consistent behavior across 32-bit and 64-bit
+// platforms and to match `GetEmboldenLevelForRender()`'s `int32_t` inputs.
+std::optional<FT_Matrix> ComputeFTMatrix(const CFX_Matrix& matrix,
+                                         const CFX_SubstFont* subst_font,
+                                         bool is_cid_font,
+                                         bool is_vertical) {
+  pdfium::CheckedNumeric<int32_t> xx = matrix.a * kFTMatrixScale;
+  pdfium::CheckedNumeric<int32_t> xy = matrix.c * kFTMatrixScale;
+  pdfium::CheckedNumeric<int32_t> yx = matrix.b * kFTMatrixScale;
+  pdfium::CheckedNumeric<int32_t> yy = matrix.d * kFTMatrixScale;
+  if (subst_font) {
+    int skew = subst_font->GetEffectiveSkew(is_cid_font);
+    if (skew) {
+      if (is_vertical) {
+        yx += yy.Cast<int64_t>() * skew / 100;
+      } else {
+        xy -= xx.Cast<int64_t>() * skew / 100;
+      }
+    }
+  }
+  FT_Matrix ft_matrix;
+  if (!xx.AssignIfValid(&ft_matrix.xx) || !xy.AssignIfValid(&ft_matrix.xy) ||
+      !yx.AssignIfValid(&ft_matrix.yx) || !yy.AssignIfValid(&ft_matrix.yy)) {
+    return std::nullopt;
+  }
+  return ft_matrix;
 }
 
 // Sets the given transform on the FaceRec, and resets it to the identity when
@@ -605,6 +662,11 @@ RetainPtr<CFX_Face> CFX_Face::New(RetainPtr<Retainable> cache_entry,
 
 #if defined(PDF_ENABLE_FREETYPE)
   if (CFX_GEModule::IsFreetype()) {
+    // TODO(crbug.com/583538888): Remove this temporary size cap.
+    constexpr size_t kMaxFreeTypeFontSize = 512 * 1024 * 1024;
+    if (data.size() > kMaxFreeTypeFontSize) {
+      return nullptr;
+    }
     CFX_FontMgr* font_mgr = CFX_GEModule::Get()->GetFontMgr();
     FT_FaceRec* face_rec = nullptr;
     if (FT_New_Memory_Face(font_mgr->GetFTLibrary(), data.data(),
@@ -1092,14 +1154,14 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
     ft_outline.flags = FT_OUTLINE_SMART_DROPOUTS;
 
     if (subst_font) {
-      int32_t ft_matrix_xx = static_cast<int32_t>(matrix.a * 1024.0f);
-      int32_t ft_matrix_xy = static_cast<int32_t>(matrix.c * 1024.0f);
-      int skew = subst_font->GetEffectiveSkew(is_cid_font);
-      if (skew && !is_vertical) {
-        ft_matrix_xy -= ft_matrix_xx * skew / 100;
+      std::optional<FT_Matrix> ft_matrix =
+          ComputeFTMatrix(matrix, subst_font, is_cid_font, is_vertical);
+      if (!ft_matrix.has_value()) {
+        return nullptr;
       }
       int level = subst_font->GetEmboldenLevelForRender(
-          is_cid_font, ft_matrix_xx, ft_matrix_xy);
+          is_cid_font, static_cast<int32_t>(ft_matrix->xx),
+          static_cast<int32_t>(ft_matrix->xy));
       if (level < 0) {
         return nullptr;
       }
@@ -1111,6 +1173,14 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
 
     FT_BBox cbox;
     FT_Outline_Get_CBox(&ft_outline, &cbox);
+    // Match FreeType's 26.6 fixed-point outline coordinate limit (+/-0x1000000,
+    // i.e. 262,144 px; see FT_Outline_Get_Orientation), keeping the cbox
+    // rounding and translation math below within int / FT_Pos range.
+    constexpr FT_Pos kMaxOutlineCoord = 0x1000000L;
+    if (cbox.xMin < -kMaxOutlineCoord || cbox.yMin < -kMaxOutlineCoord ||
+        cbox.xMax > kMaxOutlineCoord || cbox.yMax > kMaxOutlineCoord) {
+      return nullptr;
+    }
     int x_left;
     int y_bottom;
     int x_right;
@@ -1222,7 +1292,8 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
           if (coverage == 0) {
             continue;
           }
-          for (int i = 0; i < static_cast<int>(kLcdFilterWeights.size()); ++i) {
+          for (int i = 0;
+               i < pdfium::checked_cast<int>(kLcdFilterWeights.size()); ++i) {
             int dst_x = x + i - 2;
             if (dst_x >= 0 && dst_x < dib_width) {
               scanline[dst_x] = pdfium::saturated_cast<uint8_t>(
@@ -1246,20 +1317,10 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
   if (!rec) {
     return nullptr;
   }
-  FT_Matrix ft_matrix;
-  ft_matrix.xx = matrix.a / 64 * 65536;
-  ft_matrix.xy = matrix.c / 64 * 65536;
-  ft_matrix.yx = matrix.b / 64 * 65536;
-  ft_matrix.yy = matrix.d / 64 * 65536;
-  if (subst_font) {
-    int skew = subst_font->GetEffectiveSkew(is_cid_font);
-    if (skew) {
-      if (is_vertical) {
-        ft_matrix.yx += ft_matrix.yy * skew / 100;
-      } else {
-        ft_matrix.xy -= ft_matrix.xx * skew / 100;
-      }
-    }
+  std::optional<FT_Matrix> ft_matrix =
+      ComputeFTMatrix(matrix, subst_font, is_cid_font, is_vertical);
+  if (!ft_matrix.has_value()) {
+    return nullptr;
   }
 
   // EmbedPDF(substitute-font-bounds): the design set for this glyph is undone
@@ -1274,8 +1335,8 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
   int embolden_level = 0;
   if (subst_font) {
     embolden_level = subst_font->GetEmboldenLevelForRender(
-        is_cid_font, static_cast<int32_t>(ft_matrix.xx),
-        static_cast<int32_t>(ft_matrix.xy));
+        is_cid_font, static_cast<int32_t>(ft_matrix->xx),
+        static_cast<int32_t>(ft_matrix->xy));
     if (embolden_level < 0) {
       return nullptr;
     }
@@ -1284,7 +1345,7 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
   auto* glyph = rec->glyph;
   glyph->format = FT_GLYPH_FORMAT_OUTLINE;
 
-  ScopedFaceTransform scoped_transform(GetRec(), &ft_matrix);
+  ScopedFaceTransform scoped_transform(GetRec(), &ft_matrix.value());
   int load_flags = FT_LOAD_NO_BITMAP | FT_LOAD_PEDANTIC;
   if (!IsTtOt()) {
     load_flags |= FT_LOAD_NO_HINTING;

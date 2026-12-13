@@ -442,21 +442,16 @@ class CaptureWriter {
       return object->WriteTo(archive, nullptr);
     }
     RetainPtr<CPDF_Dictionary> dict = ToDictionary(stream->GetDict()->Clone());
-    DataVector<uint8_t> raw;
+    auto read = pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
     if (stream_bytes == StreamBytes::kAsRead) {
-      auto read =
-          pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
       read->LoadAllDataFiltered();
-      raw = read->DetachData();
       for (const char* key : {"Filter", "DecodeParms", "DL"}) {
         dict->RemoveFor(key);
       }
-    } else if (stream->IsMemoryBased()) {
-      pdfium::span<const uint8_t> data = stream->GetInMemoryRawData();
-      raw.assign(data.begin(), data.end());
     } else {
-      raw = stream->ReadAllRawData();
+      read->LoadAllDataRaw();
     }
+    pdfium::span<const uint8_t> raw = read->GetSpan();
     dict->SetNewFor<CPDF_Number>("Length",
                                  pdfium::checked_cast<int>(raw.size()));
     return dict->WriteTo(archive, nullptr) &&
@@ -520,10 +515,14 @@ std::optional<Capture> ReadCapture(CPDF_LayerDocument* layer,
          objnum != static_cast<uint32_t>(own_page))) {
       return std::nullopt;
     }
-    // A stream read from the capture keeps its bytes in memory, as stored.
+    // A stream read from the capture keeps its bytes in memory, as stored,
+    // never a view of |data|.
     if (CPDF_Stream* stream = object->AsMutableStream();
-        stream && stream->IsFileBased()) {
-      stream->TakeData(stream->ReadAllRawData());
+        stream && !stream->BackingView()->IsSelfContained()) {
+      auto read =
+          pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
+      read->LoadAllDataRaw();
+      stream->SetData(read->GetSpan());
     }
     capture.objects[objnum] = std::move(object);
   }

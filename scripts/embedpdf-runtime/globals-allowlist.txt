@@ -31,7 +31,7 @@ thread-local | *::g_inline_rewrite_depth | The read-only guard (debug checks onl
 # --- Ours and PDFium's: shared, and why that is safe.
 atomic | *::g_next_write_generation | std::atomic: hands out transaction generations.
 atomic | *::g_held_bounds_generation | std::atomic: invalidates object-run bounds.
-atomic | _MergedGlobals | mac, ios | Clang merges file-local globals into one symbol, hiding them. Oct 12 2026 (S3 clang roll): one, from HarfBuzz hb-ot-tag.cc, whose bss is three hb_atomic_t tag caches (last_tag_idx_*). Recheck which objects define it (nm -m obj/**/*.o) whenever its size changes or a second one appears.
+atomic | _MergedGlobals | mac, ios | Clang merges file-local globals into one symbol, hiding them. Oct 12 2026 (S3 clang roll): one, from HarfBuzz hb-ot-tag.cc, whose bss is three hb_atomic_t tag caches (last_tag_idx_*). Dec 13 2026 (S22 HarfBuzz roll): a second, from HarfBuzz hb-common.cc, whose bss is its two hb_atomic_t language-list pointers (langs, last_found_lang). Recheck which objects define it (nm -m obj/**/*.o) whenever its size changes or another one appears.
 test-only | *::g_object_groups_enabled | Only SetObjectGroupsEnabledForTesting writes it.
 test-only | *::g_specialized_loops_enabled | Only SetSpecializedLoopsEnabledForTesting writes it.
 test-only | *::g_path_memo_enabled | Only SetPathMemoEnabledForTesting writes it.
@@ -82,9 +82,10 @@ third-party | _hb_* | HarfBuzz: Null pools and the crap pool.
 third-party | static_icu_funcs | HarfBuzz: lazy, atomic.
 third-party | static_ot_funcs | HarfBuzz: lazy, atomic.
 third-party | static_shapers | HarfBuzz: lazy, atomic.
-third-party | get_default_funcs_name()::static_funcs_name | HarfBuzz.
+third-party | static_funcs_name | HarfBuzz: lazy, atomic (file scope since the Dec 4 2026 roll, S22).
 third-party | known_tables | HarfBuzz subsetter: a constant table.
 third-party | langs | HarfBuzz: the language list, behind atomics.
+third-party | last_found_lang | HarfBuzz: the last language found, an atomic pointer into that list (S22 roll).
 third-party | endchar_str | HarfBuzz CFF: a constant.
 third-party | only_cleanup_pass_is_decoded | openjpeg: a one-time warning flag, set under a mutex.
 third-party | Cr_z_*_cpu_enable_* | zlib: CPU features, detected once (under cpu_check_inited_once).

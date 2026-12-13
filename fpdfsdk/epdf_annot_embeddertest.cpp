@@ -9984,7 +9984,7 @@ TEST_F(EPDFAnnotEmbedderTest, LayerArtifactOpensFromPathWithoutCopyingStreams) {
   EXPECT_EQ(added, AnnotObjNumAt(page.get(), 0));
   EXPECT_TRUE(EPDFLayer_IsObjectPromoted(doc.layer, added));
 
-  // The appearance stream the delta carried: a view into the artifact file.
+  // The appearance stream the delta carried, parsed into bytes of its own.
   CPDF_Document* layer_doc = CPDFDocumentFromFPDFDocument(doc.layer);
   RetainPtr<const CPDF_Dictionary> annot_dict =
       ToDictionary(layer_doc->GetIndirectObject(added));
@@ -9992,8 +9992,7 @@ TEST_F(EPDFAnnotEmbedderTest, LayerArtifactOpensFromPathWithoutCopyingStreams) {
   RetainPtr<const CPDF_Stream> ap =
       annot_dict->GetDictFor("AP")->GetStreamFor("N");
   ASSERT_TRUE(ap);
-  EXPECT_TRUE(ap->IsFileBased());
-  EXPECT_TRUE(ap->BackingView());
+  EXPECT_TRUE(ap->BackingView()->IsSelfContained());
 
   // Nothing changed since load: the reporting saves write nothing.
   DeltaProbe delta = SaveDeltaEx(doc.layer);

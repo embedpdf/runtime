@@ -17,6 +17,7 @@
 #include "core/fxcodec/jpx/jpx_decode_utils.h"
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/fx_ceil_div.h"
+#include "core/fxcrt/fx_coordinates.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/ptr_util.h"
@@ -462,6 +463,17 @@ void CJPX_Decoder::ColorSyccToRgbForTesting(opj_image_t* img) {
   color_sycc_to_rgb(img);
 }
 
+std::optional<CFX_Size> CJPX_Decoder::GetComponentSizeForTesting(
+    uint32_t index) const {
+  const opj_image_comp_t& comp = components_span(image_.get())[index];
+  std::optional<int32_t> width = pdfium::try_cast<int32_t>(comp.w);
+  std::optional<int32_t> height = pdfium::try_cast<int32_t>(comp.h);
+  if (!width.has_value() || !height.has_value()) {
+    return std::nullopt;
+  }
+  return CFX_Size(width.value(), height.value());
+}
+
 CJPX_Decoder::CJPX_Decoder(ColorSpaceOption option)
     : color_space_option_(option) {}
 
@@ -520,7 +532,18 @@ bool CJPX_Decoder::Init(pdfium::span<const uint8_t> src_data,
     return false;
   }
 
-  image_.reset(pTempImage);
+  std::unique_ptr<opj_image_t, ImageDeleter> temp_image(pTempImage);
+  // TODO(crbug.com/582092741): Remove once upstream OpenJPEG widens inverse
+  // DWT index arithmetic to OPJ_SIZE_T.
+  constexpr uint32_t kMaxDimension = 64 * 1024 * 1024 - 1;
+  if (!temp_image || temp_image->x0 >= temp_image->x1 ||
+      temp_image->y0 >= temp_image->y1 ||
+      temp_image->x1 - temp_image->x0 > kMaxDimension ||
+      temp_image->y1 - temp_image->y0 > kMaxDimension) {
+    return false;
+  }
+
+  image_ = std::move(temp_image);
   return true;
 }
 

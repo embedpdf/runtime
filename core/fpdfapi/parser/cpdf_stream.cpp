@@ -11,7 +11,6 @@
 #include <optional>
 #include <sstream>
 #include <utility>
-#include <variant>
 
 #include "constants/stream_dict_common.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
@@ -25,6 +24,7 @@
 #include "core/fpdfapi/parser/fpdf_parser_decode.h"
 #include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "core/fxcrt/cfx_memorystream.h"
+#include "core/fxcrt/cfx_read_only_container_stream.h"
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/containers/contains.h"
 #include "core/fxcrt/data_vector.h"
@@ -59,23 +59,15 @@ CPDF_Stream::CPDF_Stream(RetainPtr<IFX_SeekableReadStream> file,
                          RetainPtr<CPDF_Dictionary> dict)
     : data_(std::move(file)), dict_(std::move(dict)) {
   CHECK(dict_->IsInline());
-  SetLengthInDict(pdfium::checked_cast<int>(
-      std::get<RetainPtr<IFX_SeekableReadStream>>(data_)->GetSize()));
+  SetLengthInDict(pdfium::checked_cast<int>(data_->GetSize()));
 }
 
-// EmbedPDF(layer-door): in-memory bytes live in a shared, immutable buffer
-// (CFX_SharedBytes), so a copy-up shares them instead of copying.
 CPDF_Stream::CPDF_Stream(DataVector<uint8_t> data,
                          RetainPtr<CPDF_Dictionary> dict)
-    : CPDF_Stream(pdfium::MakeRetain<CFX_SharedBytes>(std::move(data)),
-                  std::move(dict)) {}
-
-CPDF_Stream::CPDF_Stream(RetainPtr<const CFX_SharedBytes> bytes,
-                         RetainPtr<CPDF_Dictionary> dict)
-    : data_(std::move(bytes)), dict_(std::move(dict)) {
+    : data_(pdfium::MakeRetain<CFX_ReadOnlyDataVectorStream>(std::move(data))),
+      dict_(std::move(dict)) {
   CHECK(dict_->IsInline());
-  SetLengthInDict(pdfium::checked_cast<int>(
-      std::get<RetainPtr<const CFX_SharedBytes>>(data_)->size()));
+  SetLengthInDict(pdfium::checked_cast<int>(data_->GetSize()));
 }
 
 CPDF_Stream::~CPDF_Stream() {
@@ -120,20 +112,22 @@ RetainPtr<CPDF_Object> CPDF_Stream::CloneForHolder(
 }
 
 RetainPtr<CPDF_Object> CPDF_Stream::CloneNonCyclic(
-    bool bDirect,
-    std::set<const CPDF_Object*>* pVisited) const {
-  pVisited->insert(this);
-  auto pAcc = pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(this));
-  pAcc->LoadAllDataRaw();
+    bool direct,
+    std::set<const CPDF_Object*>* visited) const {
+  visited->insert(this);
 
   RetainPtr<const CPDF_Dictionary> dict = GetDict();
-  RetainPtr<CPDF_Dictionary> pNewDict;
-  if (!pdfium::Contains(*pVisited, dict.Get())) {
-    pNewDict = ToDictionary(static_cast<const CPDF_Object*>(dict.Get())
-                                ->CloneNonCyclic(bDirect, pVisited));
+  RetainPtr<CPDF_Dictionary> new_dict;
+  if (!pdfium::Contains(*visited, dict.Get())) {
+    new_dict = ToDictionary(static_cast<const CPDF_Object*>(dict.Get())
+                                ->CloneNonCyclic(direct, visited));
   }
-  return pdfium::MakeRetain<CPDF_Stream>(pAcc->DetachData(),
-                                         std::move(pNewDict));
+  RetainPtr<CFX_ReadOnlySpanStream> snapshot = SnapshotData();
+  if (!snapshot) {
+    return pdfium::MakeRetain<CPDF_Stream>(std::move(new_dict));
+  }
+  return pdfium::MakeRetain<CPDF_Stream>(std::move(snapshot),
+                                         std::move(new_dict));
 }
 
 RetainPtr<CPDF_Object> CPDF_Stream::CloneForHolderNonCyclic(
@@ -148,57 +142,35 @@ RetainPtr<CPDF_Object> CPDF_Stream::CloneForHolderNonCyclic(
                                 ->CloneForHolderNonCyclic(holder, pVisited));
   }
   // EmbedPDF(layer-door): a clone FOR A HOLDER shares its source's read-only
-  // view instead of loading the bytes when that view outlives the clone:
+  // view instead of copying the bytes when that view outlives the clone:
   // either the view is self-contained (the parser copies every stream's bytes
-  // into an owned container at parse, so this is the common case), or its
-  // bytes belong to storage the holder retains for its whole life (a
-  // layer's base or loaded delta). The view is immutable; SetData() gives
-  // the clone its own buffer the moment it is written. Anything else - a
-  // view over a caller's callbacks in a document that may close first - is
-  // copied, as CloneNonCyclic always does.
-  // In-memory bytes are immutable and shared by construction: the copy
-  // shares them, and a write gives it a new buffer.
-  if (IsMemoryBased()) {
-    return pdfium::MakeRetain<CPDF_Stream>(
-        std::get<RetainPtr<const CFX_SharedBytes>>(data_), std::move(pNewDict));
+  // into an owned container at parse, and written bytes are owned the same
+  // way, so this is the common case), or its bytes belong to storage the
+  // holder retains for its whole life (a layer's base or loaded delta). The
+  // view is immutable; SetData() gives the clone its own the moment it is
+  // written. Anything else - a view over a caller's callbacks or memory in a
+  // document that may close first - is copied.
+  if (data_->IsSelfContained() ||
+      (holder && holder->SharesBackingStorageWith(this))) {
+    return pdfium::MakeRetain<CPDF_Stream>(data_, std::move(pNewDict));
   }
-  RetainPtr<IFX_SeekableReadStream> view = BackingView();
-  if (view && (view->IsSelfContained() ||
-               (holder && holder->SharesBackingStorageWith(this)))) {
-    return pdfium::MakeRetain<CPDF_Stream>(
-        std::get<RetainPtr<IFX_SeekableReadStream>>(data_),
-        std::move(pNewDict));
+  DataVector<uint8_t> bytes(GetRawSize());
+  if (!bytes.empty() && !data_->ReadBlockAtOffset(bytes, 0)) {
+    bytes.clear();
   }
-  auto pAcc = pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(this));
-  pAcc->LoadAllDataRaw();
-  return pdfium::MakeRetain<CPDF_Stream>(pAcc->DetachData(),
+  return pdfium::MakeRetain<CPDF_Stream>(std::move(bytes),
                                          std::move(pNewDict));
 }
 
 // EmbedPDF(layer-door, layer-save): reach a stream's bytes without loading
 // them, to share them in a copy-up and to compare them in a save.
 RetainPtr<IFX_SeekableReadStream> CPDF_Stream::BackingView() const {
-  return IsFileBased() ? std::get<RetainPtr<IFX_SeekableReadStream>>(data_)
-                       : nullptr;
+  return data_;
 }
 
 bool CPDF_Stream::ReadRawBlock(pdfium::span<uint8_t> buffer,
                                FX_FILESIZE offset) const {
-  if (offset < 0) {
-    return false;
-  }
-  if (IsFileBased()) {
-    return std::get<RetainPtr<IFX_SeekableReadStream>>(data_)
-        ->ReadBlockAtOffset(buffer, offset);
-  }
-  pdfium::span<const uint8_t> data = GetInMemoryRawData();
-  if (static_cast<size_t>(offset) > data.size() ||
-      buffer.size() > data.size() - static_cast<size_t>(offset)) {
-    return false;
-  }
-  fxcrt::spancpy(buffer,
-                 data.subspan(static_cast<size_t>(offset), buffer.size()));
-  return true;
+  return offset >= 0 && data_->ReadBlockAtOffset(buffer, offset);
 }
 
 // EmbedPDF(write-generation): freezing or stamping a stream reaches its
@@ -246,9 +218,23 @@ void CPDF_Stream::TakeData(DataVector<uint8_t> data) {
   DCHECK_PDF_GRAPH_MUTABLE_FOR(this);
   DCHECK_PDF_WRITABLE(this);
   const int size = pdfium::checked_cast<int>(data.size());
-  // EmbedPDF(layer-door): a new buffer; the old one may be shared.
-  data_ = pdfium::MakeRetain<CFX_SharedBytes>(std::move(data));
+  data_ = pdfium::MakeRetain<CFX_ReadOnlyDataVectorStream>(std::move(data));
   SetLengthInDict(size);
+}
+
+RetainPtr<CFX_ReadOnlySpanStream> CPDF_Stream::SnapshotData() const {
+  FX_FILESIZE size = data_->GetSize();
+  if (size <= 0) {
+    return nullptr;
+  }
+  if (data_->IsReadOnlySpanStream()) {
+    return data_.As<CFX_ReadOnlySpanStream>();
+  }
+  DataVector<uint8_t> result(pdfium::checked_cast<size_t>(size));
+  if (!data_->ReadBlockAtOffset(result, 0)) {
+    return nullptr;
+  }
+  return pdfium::MakeRetain<CFX_ReadOnlyDataVectorStream>(std::move(result));
 }
 
 void CPDF_Stream::SetDataFromStringstream(fxcrt::ostringstream* stream) {
@@ -262,20 +248,6 @@ void CPDF_Stream::SetDataFromStringstream(fxcrt::ostringstream* stream) {
   }
   SetData(pdfium::as_byte_span(stream->str())
               .first(static_cast<size_t>(stream->tellp())));
-}
-
-DataVector<uint8_t> CPDF_Stream::ReadAllRawData() const {
-  CHECK(IsFileBased());
-
-  DataVector<uint8_t> result(GetRawSize());
-  DCHECK(!result.empty());
-
-  auto underlying_stream = std::get<RetainPtr<IFX_SeekableReadStream>>(data_);
-  if (!underlying_stream->ReadBlockAtOffset(result, 0)) {
-    return DataVector<uint8_t>();
-  }
-
-  return result;
 }
 
 bool CPDF_Stream::HasFilter() const {
@@ -328,17 +300,7 @@ bool CPDF_Stream::WriteTo(IFX_ArchiveStream* archive,
 }
 
 size_t CPDF_Stream::GetRawSize() const {
-  if (IsFileBased()) {
-    return pdfium::checked_cast<size_t>(
-        std::get<RetainPtr<IFX_SeekableReadStream>>(data_)->GetSize());
-  }
-  // EmbedPDF(layer-door): in-memory bytes are a shared buffer.
-  return std::get<RetainPtr<const CFX_SharedBytes>>(data_)->size();
-}
-
-pdfium::span<const uint8_t> CPDF_Stream::GetInMemoryRawData() const {
-  DCHECK(IsMemoryBased());
-  return std::get<RetainPtr<const CFX_SharedBytes>>(data_)->span();
+  return pdfium::checked_cast<size_t>(data_->GetSize());
 }
 
 void CPDF_Stream::SetLengthInDict(int length) {

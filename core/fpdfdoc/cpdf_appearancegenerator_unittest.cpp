@@ -52,12 +52,15 @@ ByteString GenerateTextMarkupAPContent(const ByteString& subtype_name,
   std::optional<CPDF_AppearanceGenerator::GeneratedAP> generated =
       CPDF_AppearanceGenerator::GenerateEphemeralAnnotAP(&doc, annot_dict.Get(),
                                                          subtype);
-  if (!generated || !generated->normal_stream ||
-      !generated->normal_stream->IsMemoryBased()) {
+  if (!generated || !generated->normal_stream) {
     return ByteString();
   }
-  const pdfium::span<const uint8_t> data =
-      generated->normal_stream->GetInMemoryRawData();
+  RetainPtr<CFX_ReadOnlySpanStream> bytes =
+      generated->normal_stream->SnapshotData();
+  if (!bytes) {
+    return ByteString();
+  }
+  const pdfium::span<const uint8_t> data = bytes->span();
   return ByteString(data.data(), data.size());
 }
 
@@ -262,12 +265,15 @@ ByteString GenerateFreeTextAPContent(CPDF_Dictionary* annot_dict) {
   std::optional<CPDF_AppearanceGenerator::GeneratedAP> generated =
       CPDF_AppearanceGenerator::GenerateEphemeralAnnotAP(
           &doc, annot_dict, CPDF_Annot::Subtype::FREETEXT);
-  if (!generated || !generated->normal_stream ||
-      !generated->normal_stream->IsMemoryBased()) {
+  if (!generated || !generated->normal_stream) {
     return ByteString();
   }
-  const pdfium::span<const uint8_t> data =
-      generated->normal_stream->GetInMemoryRawData();
+  RetainPtr<CFX_ReadOnlySpanStream> bytes =
+      generated->normal_stream->SnapshotData();
+  if (!bytes) {
+    return ByteString();
+  }
+  const pdfium::span<const uint8_t> data = bytes->span();
   return ByteString(data.data(), data.size());
 }
 
@@ -542,10 +548,12 @@ RetainPtr<CPDF_Dictionary> MakeBorderedDict(CPDF_Document* doc,
 
 // What a stream written into a document holds.
 ByteString WrittenContent(RetainPtr<const CPDF_Stream> stream) {
-  if (!stream || !stream->IsMemoryBased()) {
+  RetainPtr<CFX_ReadOnlySpanStream> bytes =
+      stream ? stream->SnapshotData() : nullptr;
+  if (!bytes) {
     return ByteString();
   }
-  const pdfium::span<const uint8_t> data = stream->GetInMemoryRawData();
+  const pdfium::span<const uint8_t> data = bytes->span();
   return ByteString(data.data(), data.size());
 }
 
