@@ -25,6 +25,10 @@ inline constexpr char kEmbedMetadataCustomJSONKey[] = "CustomJSON";
 // The /EMBD_Metadata dictionary of |owner|, or null.
 RetainPtr<const CPDF_Dictionary> GetEmbedMetadata(const CPDF_Dictionary* owner);
 
+// A private, writable /EMBD_Metadata on |owner|, or null if absent.
+// An indirect dictionary is copied onto the owner before it is returned.
+RetainPtr<CPDF_Dictionary> GetMutableEmbedMetadata(CPDF_Dictionary* owner);
+
 // Reads from a /EMBD_Metadata dictionary; a null one reads as empty. A typed
 // read succeeds only when the key holds that type.
 WideString GetEmbedMetadataString(const CPDF_Dictionary* metadata,
@@ -39,8 +43,8 @@ bool GetEmbedMetadataRect(const CPDF_Dictionary* metadata,
                           ByteStringView key,
                           CFX_FloatRect* rect);
 
-// Writes on |owner|. The first write creates /EMBD_Metadata, and removing its
-// last key removes it.
+// Writes affect only |owner|. The first write creates /EMBD_Metadata or
+// makes a shared dictionary private. Removing its last key removes it.
 void SetEmbedMetadataString(CPDF_Dictionary* owner,
                             const ByteString& key,
                             const WideString& value);

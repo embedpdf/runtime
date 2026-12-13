@@ -694,6 +694,54 @@ TEST_F(EPDFCaptureEmbedderTest, CanonicalBytesChangeOnlyWithWhatReads) {
             CanonicalDict(reopened.get(), 4, "Annots", "Parent Rotate"));
 }
 
+// Two annotations can refer to the same metadata. A write belongs to one
+// annotation, including when it removes a key. Aborting the write must
+// restore the shared reference and its original contents.
+TEST_F(EPDFCaptureEmbedderTest, MetadataWritesLeaveOtherAnnotationsAlone) {
+  ScopedFPDFDocument layer = OpenLayer();
+  ASSERT_TRUE(layer);
+  FPDF_DOCUMENT doc = layer.get();
+  CPDF_Document* pdf = CPDFDocumentFromFPDFDocument(doc);
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+  auto shared = pdf->NewIndirect<CPDF_Dictionary>();
+  const uint32_t number = shared->GetObjNum();
+  shared->SetNewFor<CPDF_String>("UpdatedBy", "Ann");
+  shared->SetNewFor<CPDF_String>("UserID", "Ann");
+  for (uint32_t annot : {kFileSquare, kFileNote}) {
+    WritableDict(doc, annot)
+        ->SetNewFor<CPDF_Reference>("EMBD_Metadata", pdf, number);
+  }
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(doc));
+  const auto raw = ExportDict(doc, kFileSquare, "EMBD_Metadata");
+  ASSERT_FALSE(raw.empty());
+  EXPECT_EQ(number, RefOf(doc, kFileSquare, "EMBD_Metadata"));
+  for (bool clear : {false, true}) {
+    SCOPED_TRACE(clear);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
+    {
+      ScopedFPDFAnnotation annot(EPDFPage_GetAnnotRaw(doc, 0, 0));
+      ASSERT_TRUE(annot);
+      ASSERT_TRUE(EPDFAnnot_ClearEmbedMetadataKey(annot.get(), "Absent"));
+      EXPECT_EQ(number, RefOf(doc, kFileSquare, "EMBD_Metadata"));
+      if (clear) {
+        ASSERT_TRUE(EPDFAnnot_ClearEmbedMetadataKey(annot.get(), "UpdatedBy"));
+      } else {
+        ASSERT_TRUE(EPDFAnnot_SetEmbedMetadataString(
+            annot.get(), "UpdatedBy", GetFPDFWideString(L"Bob").get()));
+      }
+    }
+    EXPECT_EQ(0u, RefOf(doc, kFileSquare, "EMBD_Metadata"));
+    EXPECT_EQ(number, RefOf(doc, kFileNote, "EMBD_Metadata"));
+    EXPECT_EQ("Ann", DictOf(doc, number)->GetByteStringFor("UpdatedBy"));
+    auto changed = DictOf(doc, kFileSquare)->GetDictFor("EMBD_Metadata");
+    ASSERT_TRUE(changed);
+    EXPECT_EQ("Ann", changed->GetByteStringFor("UserID"));
+    EXPECT_EQ(clear ? "" : "Bob", changed->GetByteStringFor("UpdatedBy"));
+    ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
+    EXPECT_EQ(raw, ExportDict(doc, kFileSquare, "EMBD_Metadata"));
+  }
+}
+
 // A dictionary captured before an update comes back exactly: every key as it
 // was, none added, and the appearance under a deep key with its bytes, also
 // after a save and reopen dropped the old appearance.
