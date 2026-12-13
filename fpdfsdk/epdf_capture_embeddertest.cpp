@@ -873,9 +873,10 @@ TEST_F(EPDFCaptureEmbedderTest, CallerChoosesTheMetadataStrings) {
   EXPECT_EQ(count, LayerOf(doc)->GetPromotedObjectCount());
 }
 
-// The annotation array and its members can each be direct or indirect. A
-// resource with the same keys and a merged widget keep their own metadata.
-TEST_F(EPDFCaptureEmbedderTest, PageFilterIsLimitedToItsAnnotations) {
+// The caller chooses which dictionary to compare. For a page the same
+// filter reaches every member of /Annots, regardless of subtype, and stops
+// short of resources that happen to carry the same metadata.
+TEST_F(EPDFCaptureEmbedderTest, FiltersTheRootAndAllAnnotationKinds) {
   for (bool indirect : {false, true}) {
     SCOPED_TRACE(indirect);
     ScopedFPDFDocument layer = OpenLayer();
@@ -885,9 +886,9 @@ TEST_F(EPDFCaptureEmbedderTest, PageFilterIsLimitedToItsAnnotations) {
     ASSERT_TRUE(EPDFLayer_BeginTransaction(doc));
     auto page = WritableDict(doc, 4);
     auto annots = page->SetNewFor<CPDF_Array>("Annots");
-    auto inline_note = annots->AppendNew<CPDF_Dictionary>();
-    inline_note->SetNewFor<CPDF_Name>("Subtype", "Text");
-    inline_note->SetRectFor("Rect", CFX_FloatRect(1, 2, 10, 20));
+    auto custom = annots->AppendNew<CPDF_Dictionary>();
+    custom->SetNewFor<CPDF_Name>("Subtype", "VendorNote");
+    custom->SetRectFor("Rect", CFX_FloatRect(1, 2, 10, 20));
     annots->AppendNew<CPDF_Reference>(pdf, kMergedField);
     if (indirect) {
       page->ConvertToIndirectObjectFor("Annots", pdf);
@@ -899,23 +900,33 @@ TEST_F(EPDFCaptureEmbedderTest, PageFilterIsLimitedToItsAnnotations) {
     auto widget = WritableDict(doc, kMergedField);
     auto field = WritableDict(doc, kChildField);
     const auto before = UndoGuard(doc, 4, "Resources Annots");
+    const auto widget_before = UndoGuard(doc, kMergedField);
     const auto field_before = UndoGuard(doc, kChildField);
     ASSERT_FALSE(before.empty());
     auto stamp = [](CPDF_Dictionary* dict) {
       dict->SetNewFor<CPDF_Dictionary>("EMBD_Metadata")
           ->SetNewFor<CPDF_String>("UpdatedBy", "Bob");
     };
-    stamp(inline_note.Get());
+    stamp(page.Get());
+    stamp(custom.Get());
+    stamp(widget.Get());
+    stamp(field.Get());
     EXPECT_EQ(before, UndoGuard(doc, 4, "Resources Annots"));
+    EXPECT_EQ(widget_before, UndoGuard(doc, kMergedField));
+    EXPECT_EQ(field_before, UndoGuard(doc, kChildField));
+    EXPECT_NE(widget_before,
+              CanonicalDict(doc, kMergedField, nullptr, nullptr));
+    EXPECT_NE(field_before, CanonicalDict(doc, kChildField, nullptr, nullptr));
+
     stamp(resource.Get());
     EXPECT_NE(before, UndoGuard(doc, 4, "Resources Annots"));
     resource->RemoveFor("EMBD_Metadata");
-    stamp(widget.Get());
+    EXPECT_EQ(before, UndoGuard(doc, 4, "Resources Annots"));
+
+    // The widget still protects the value of the field it shares.
+    widget->SetNewFor<CPDF_String>("V", "new value");
     EXPECT_NE(before, UndoGuard(doc, 4, "Resources Annots"));
-    EXPECT_EQ(CanonicalDict(doc, kMergedField, nullptr, nullptr),
-              UndoGuard(doc, kMergedField));
-    stamp(field.Get());
-    EXPECT_NE(field_before, UndoGuard(doc, kChildField));
+    EXPECT_NE(widget_before, UndoGuard(doc, kMergedField));
     ASSERT_TRUE(EPDFLayer_AbortTransaction(doc));
   }
 }

@@ -25,7 +25,6 @@
 #include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fpdfapi/parser/cpdf_syntax_parser.h"
-#include "core/fpdfdoc/cpdf_annot.h"
 #include "core/fpdfdoc/cpdf_bookmarktree.h"
 #include "core/fpdfdoc/cpdf_embed_metadata.h"
 #include "core/fpdfdoc/cpdf_nametree.h"
@@ -195,12 +194,12 @@ void InsertReference(CPDF_Document* doc,
                                      objnum);
 }
 
-// A canonical comparison can omit named annotation metadata strings. Only
+// A canonical comparison can omit named metadata strings. Only
 // a detached copy is filtered, before walking its references. Otherwise an
 // omitted string held indirectly would still appear in the capture.
-class AnnotationMetadataFilter {
+class MetadataFilter {
  public:
-  explicit AnnotationMetadataFilter(const ByteString& names) {
+  explicit MetadataFilter(const ByteString& names) {
     for (const ByteString& name : fxcrt::Split(names, ' ')) {
       if (!name.IsEmpty()) {
         keys_.push_back(name);
@@ -215,10 +214,7 @@ class AnnotationMetadataFilter {
     if (keys_.empty()) {
       return;
     }
-    if (copy->GetNameFor("Type") != "Page") {
-      FilterAnnotation(copy);
-      return;
-    }
+    FilterMetadata(copy);
     if (!include_annots) {
       return;
     }
@@ -252,7 +248,7 @@ class AnnotationMetadataFilter {
         object->AsDictionary()->KeyExist(fpdfdoc::kEmbedMetadataKey)) {
       auto copy = ToDictionary(object->Clone());
       copy->SetGenNum(object->GetGenNum());
-      FilterAnnotation(copy.Get());
+      FilterMetadata(copy.Get());
       return copy;
     }
     return object;
@@ -262,25 +258,12 @@ class AnnotationMetadataFilter {
   void FilterInlineMembers(CPDF_Array* array) const {
     for (size_t i = 0; i < array->size(); ++i) {
       if (auto annot = ToDictionary(array->GetMutableObjectAt(i))) {
-        FilterAnnotation(annot.Get());
+        FilterMetadata(annot.Get());
       }
     }
   }
 
-  void FilterAnnotation(CPDF_Dictionary* copy) const {
-    // /Type is optional. A merged form field and widget carries the
-    // field's metadata, even when it is a member of /Annots.
-    if (!copy->KeyExist(fpdfdoc::kEmbedMetadataKey) ||
-        (copy->KeyExist("Type") && copy->GetNameFor("Type") != "Annot")) {
-      return;
-    }
-    const auto subtype =
-        CPDF_Annot::StringToAnnotSubtype(copy->GetNameFor("Subtype"));
-    if (subtype == CPDF_Annot::Subtype::UNKNOWN ||
-        subtype == CPDF_Annot::Subtype::WIDGET ||
-        subtype == CPDF_Annot::Subtype::XFAWIDGET) {
-      return;
-    }
+  void FilterMetadata(CPDF_Dictionary* copy) const {
     // A write may have made shared metadata private. Compare its contents
     // on either side of that change, leaving any other references intact.
     auto metadata = fpdfdoc::GetMutableEmbedMetadata(copy);
@@ -329,9 +312,9 @@ class CaptureWriter {
     Drain();
   }
 
-  void SkipAnnotationMetadata(CPDF_Dictionary* copy,
-                              bool include_annots,
-                              const ByteString& keys) {
+  void SkipMetadataStrings(CPDF_Dictionary* copy,
+                           bool include_annots,
+                           const ByteString& keys) {
     metadata_filter_.emplace(keys).Prepare(copy, include_annots);
   }
 
@@ -483,7 +466,7 @@ class CaptureWriter {
 
   UnownedPtr<CPDF_LayerDocument> const layer_;
   const StreamBytes stream_bytes_;
-  std::optional<AnnotationMetadataFilter> metadata_filter_;
+  std::optional<MetadataFilter> metadata_filter_;
   std::set<uint32_t> outline_items_;
   std::set<uint32_t> pages_;
   std::set<uint32_t> visited_;
@@ -767,7 +750,7 @@ FPDF_EXPORT void* FPDF_CALLCONV EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
     uint32_t objnum,
     FPDF_BYTESTRING deep_keys,
     FPDF_BYTESTRING skip_keys,
-    FPDF_BYTESTRING skip_annot_metadata_strings,
+    FPDF_BYTESTRING skip_metadata_strings,
     unsigned long* out_size) {
   if (out_size) {
     *out_size = 0;
@@ -790,16 +773,16 @@ FPDF_EXPORT void* FPDF_CALLCONV EPDFDoc_ExportDictCanonicalToOwnedBufferEx(
   RetainPtr<CPDF_Dictionary> value = ToDictionary(dict->Clone());
   const auto deep = fxcrt::Split(ByteString(deep_keys ? deep_keys : ""), ' ');
   CaptureWriter writer(layer, StreamBytes::kAsRead);
-  if (skip_annot_metadata_strings && *skip_annot_metadata_strings) {
-    writer.SkipAnnotationMetadata(
-        value.Get(), std::ranges::find(deep, "Annots") != deep.end(),
-        skip_annot_metadata_strings);
-  }
   for (const ByteString& key :
        fxcrt::Split(ByteString(skip_keys ? skip_keys : ""), ' ')) {
     if (!key.IsEmpty()) {
       value->RemoveFor(key.AsStringView());
     }
+  }
+  if (skip_metadata_strings && *skip_metadata_strings) {
+    writer.SkipMetadataStrings(value.Get(),
+                               std::ranges::find(deep, "Annots") != deep.end(),
+                               skip_metadata_strings);
   }
   manifest->SetFor("Value", value);
   for (const ByteString& key : deep) {
