@@ -304,6 +304,10 @@ config("skia_library_config") {
 # files, while the explicitly listed core files are its path/stroke dependency
 # closure. Keep this list narrow so adding an unrelated file to Skia core cannot
 # silently pull rendering or font dependencies into the runtime.
+#
+# No SkOpts.cpp and no :skia_opts: nothing here calls SkOpts, and on x64
+# :skia_opts links SkOpts_ml3.cpp, which pulls in SkOpts.cpp and, since the
+# Dec 2026 Skia roll, its Init() calls into blitters this library leaves out.
 static_library("redaction_pathops") {
   visibility = [ "//core/fpdfapi/edit:*" ]
   check_includes = false
@@ -337,7 +341,6 @@ static_library("redaction_pathops") {
     "//third_party/skia/src/core/SkMalloc.cpp",
     "//third_party/skia/src/core/SkMatrix.cpp",
     "//third_party/skia/src/core/SkMatrixInvert.cpp",
-    "//third_party/skia/src/core/SkOpts.cpp",
     "//third_party/skia/src/core/SkPath.cpp",
     "//third_party/skia/src/core/SkPathBuilder.cpp",
     "//third_party/skia/src/core/SkPathData.cpp",
@@ -392,8 +395,6 @@ static_library("redaction_pathops") {
     "//build/config/compiler:no_chromium_code",
   ]
   public_configs = [ ":skia_config" ]
-
-  deps = [ ":skia_opts" ]
 }
 
 component("skia") {
@@ -704,10 +705,7 @@ skia_source_set("skia_opts") {
   # not have ("Undefined identifier" in gn gen). The skia_source_set template
   # already swaps it for optimize_max in every release build.
 
-  visibility = [
-    ":redaction_pathops",
-    ":skia",
-  ]
+  visibility = [ ":skia" ]
 }
 
 if (current_cpu == "x64") {
