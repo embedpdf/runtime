@@ -44,9 +44,9 @@
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/mask.h"
+#include "core/fxcrt/numerics/checked_math.h"
 #include "core/fxcrt/raw_span.h"
 #include "core/fxcrt/span_util.h"
-#include "core/fxcrt/stl_util.h"
 
 namespace {
 
@@ -710,13 +710,13 @@ CPDF_Creator::Stage CPDF_Creator::WriteDoc_Stage3() {
   }
   if (stage_ == Stage::kWriteXrefsIncremental82) {
     ByteString str;
-    uint32_t iCount = fxcrt::CollectionSize<uint32_t>(new_obj_num_array_);
-    uint32_t i = cur_obj_num_;
-    while (i < iCount) {
+    size_t count = new_obj_num_array_.size();
+    size_t i = cur_obj_num_;
+    while (i < count) {
       size_t j = i;
       uint32_t objnum = new_obj_num_array_[i];
-      while (j < iCount) {
-        if (++j == iCount) {
+      while (j < count) {
+        if (++j == count) {
           break;
         }
         uint32_t dwCurrent = new_obj_num_array_[j];

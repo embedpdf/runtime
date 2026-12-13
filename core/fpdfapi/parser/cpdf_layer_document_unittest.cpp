@@ -990,13 +990,11 @@ TEST_F(CPDFLayerDocumentTest, PromotedStreamSharesTheBaseView) {
 
   RetainPtr<const CPDF_Stream> twin = ToStream(base->GetFrozenObjectForLayer(4));
   ASSERT_TRUE(twin);
-  ASSERT_TRUE(twin->IsFileBased());
 
   // Promotion clones for the layer: the bytes stay where they are.
   RetainPtr<CPDF_Stream> promoted =
       ToStream(layer->GetMutableIndirectObject(4));
   ASSERT_TRUE(promoted);
-  EXPECT_TRUE(promoted->IsFileBased());
   EXPECT_EQ(twin->BackingView(), promoted->BackingView());
   EXPECT_TRUE(SameAsTwin(layer.get(), 4, TwinView::kBase));  // identity: O(1)
   EXPECT_TRUE(SameAsTwin(layer.get(), 4, TwinView::kLoaded));
@@ -1004,14 +1002,14 @@ TEST_F(CPDFLayerDocumentTest, PromotedStreamSharesTheBaseView) {
   // A write gives the clone its own buffer; the base keeps its view.
   const uint8_t bytes[] = "1 0 0 rg 0 0 5 5 re f\n";
   promoted->SetData(pdfium::span(bytes).first(sizeof(bytes) - 1));
-  EXPECT_TRUE(promoted->IsMemoryBased());
-  EXPECT_TRUE(twin->IsFileBased());
+  EXPECT_NE(twin->BackingView(), promoted->BackingView());
   EXPECT_FALSE(SameAsTwin(layer.get(), 4, TwinView::kBase));
 
-  // A plain clone (the cross-document path) copies, as it always did.
+  // A plain clone (the cross-document path) shares the immutable bytes too
+  // since upstream 9f2c64d5e.
   RetainPtr<CPDF_Object> copy = twin->Clone();
   ASSERT_TRUE(copy && copy->IsStream());
-  EXPECT_TRUE(copy->AsStream()->IsMemoryBased());
+  EXPECT_EQ(twin->BackingView(), copy->AsStream()->BackingView());
 }
 
 TEST_F(CPDFLayerDocumentTest, IngestedStreamAndItsTwinShareOneView) {
@@ -1026,8 +1024,6 @@ TEST_F(CPDFLayerDocumentTest, IngestedStreamAndItsTwinShareOneView) {
   RetainPtr<const CPDF_Stream> overlay = ToStream(layer->GetIndirectObject(4));
   RetainPtr<const CPDF_Stream> loaded = ToStream(layer->GetLoadedTwin(4));
   ASSERT_TRUE(overlay && loaded);
-  EXPECT_TRUE(overlay->IsFileBased());
-  EXPECT_TRUE(loaded->IsFileBased());
   EXPECT_EQ(overlay->BackingView(), loaded->BackingView());  // no second copy
   EXPECT_TRUE(SameAsTwin(layer.get(), 4, TwinView::kLoaded));  // identity
   EXPECT_FALSE(SameAsTwin(layer.get(), 4,
@@ -1042,7 +1038,6 @@ TEST_F(CPDFLayerDocumentTest, IngestedStreamAndItsTwinShareOneView) {
   EXPECT_FALSE(SameAsTwin(layer.get(), 4, TwinView::kLoaded));
   const std::string restored = "0 0 20 20 re f\n";
   mutable_overlay->SetData(pdfium::as_bytes(pdfium::span(restored)));
-  EXPECT_TRUE(mutable_overlay->IsMemoryBased());
   EXPECT_NE(mutable_overlay->BackingView(), loaded->BackingView());
   EXPECT_TRUE(SameAsTwin(layer.get(), 4, TwinView::kLoaded));
 }

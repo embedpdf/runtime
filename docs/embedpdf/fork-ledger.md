@@ -663,6 +663,19 @@ longer declares that argument.
 **When upstream touches this.** When the standalone DEPS fetches expat, drop the gate. When
 upstream fixes `:skia_opts`'s Android block or the certificate check, take theirs.
 
+### rust-free-build
+**Rule.** The runtime builds without Rust. `pdfium.gni` doesn't require `enable_rust` or
+`enable_rust_cxx`, PNG goes through libpng (`pdf_enable_rust_png` follows `enable_rust`, which our
+builds leave off), and `sync-deps.sh` doesn't check out the Rust toolchain (`checkout_rust`).
+**Why.** Upstream requires Rust since `f9199d7cd` (Dec 11 2026). `//build` has no Rust toolchain
+for wasm (`chromium_toolchain_supports_platform = !is_wasm`), and the musl targets build with GCC:
+taking the requirement stops `gn gen` for every target. Rust support is a plan of its own.
+**Where.** `pdfium.gni`, `scripts/embedpdf-runtime/sync-deps.sh`.
+**Guarded by.** `release-libpdfium.yml`: every target runs `gn gen` with `enable_rust` unset.
+**When upstream touches this.** Upstream plans to remove libpng (crbug.com/458078747). When it
+does, or when another feature we build needs Rust, stop and ask: keeping the C++ code is a growing
+fork, adopting Rust a project.
+
 ### mobile-targets
 **Rule.** The iOS and Android libraries (`ios-arm64`, `ios-sim-arm64`, `android-arm64`,
 `android-x64`) are shared libraries with Chromium's C++ library linked in, like the desktop ones.

@@ -40,7 +40,9 @@ outline_aa::render_line().
 calc_dash_start().
 0017-support-odd-size-dash-arrays.patch: Support odd-sized dash arrays.
 0018-outline_aa_reset.patch: Correctly reset current cell.
-0019-reuse-across-paths.patch: Let one path_storage and one
+0019-ubsan-poly-coord.patch: Use saturated_cast in poly_coord() and
+clip_liang_barsky(), and CheckedNumeric in render_hline()/render_line().
+0020-reuse-across-paths.patch: Let one path_storage and one
 rasterizer_scanline_aa draw many paths: path_storage::remove_all(),
 rasterizer_scanline_aa::reset_to_initial(), and a cell block limit that
 counts the blocks the current outline uses rather than the ones allocated.

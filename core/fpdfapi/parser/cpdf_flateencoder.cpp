@@ -6,6 +6,8 @@
 
 #include "core/fpdfapi/parser/cpdf_flateencoder.h"
 
+#include <optional>
+#include <utility>
 #include <variant>
 
 #include "constants/stream_dict_common.h"
@@ -19,6 +21,31 @@
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/numerics/safe_conversions.h"
 
+namespace {
+
+// Returns the data with all of `dict`'s filters undone, or std::nullopt if that
+// is not possible, e.g. because a filter fails or is an image filter.
+std::optional<DataVector<uint8_t>> DecodeAllFilters(
+    pdfium::span<const uint8_t> raw_data,
+    RetainPtr<const CPDF_Dictionary> dict) {
+  if (raw_data.empty()) {
+    return std::nullopt;
+  }
+  std::optional<DecoderArray> decoders = GetDecoderArray(std::move(dict));
+  if (!decoders.has_value() || decoders.value().empty()) {
+    return std::nullopt;
+  }
+  std::optional<PDFDataDecodeResult> result = PDF_DataDecode(
+      raw_data, /*estimated_size=*/0, /*bImageAcc=*/false, decoders.value());
+  if (!result.has_value() || !result.value().image_encoding.IsEmpty() ||
+      result.value().data.empty()) {
+    return std::nullopt;
+  }
+  return std::move(result.value().data);
+}
+
+}  // namespace
+
 CPDF_FlateEncoder::CPDF_FlateEncoder(RetainPtr<const CPDF_Stream> pStream,
                                      bool bFlateEncode)
     : acc_(pdfium::MakeRetain<CPDF_StreamAcc>(pStream)) {
@@ -26,21 +53,16 @@ CPDF_FlateEncoder::CPDF_FlateEncoder(RetainPtr<const CPDF_Stream> pStream,
 
   bool bHasFilter = pStream->HasFilter();
   if (bHasFilter && !bFlateEncode) {
-    // EmbedPDF(bug-fix): a stream written unencoded (the metadata stream,
-    // which XMP readers look for in the file's bytes) is written decoded.
-    // Upstream decoded it, then wrote its encoded bytes without the filter
-    // that decodes them. Bytes that don't decode stay as they are, filter and
-    // all.
-    std::optional<DecoderArray> decoders = GetDecoderArray(pStream->GetDict());
-    std::optional<PDFDataDecodeResult> decoded;
-    if (decoders.has_value() && !decoders.value().empty()) {
-      decoded = PDF_DataDecode(acc_->GetSpan(), 0, false, decoders.value());
-    }
-    if (decoded.has_value() && decoded.value().image_encoding.IsEmpty() &&
-        !decoded.value().data.empty()) {
-      data_ = std::move(decoded.value().data);
+    // The stream has to be written unfiltered, e.g. XMP metadata. If its
+    // filters cannot all be undone, it is written as is, filters included.
+    std::optional<DataVector<uint8_t>> decoded =
+        DecodeAllFilters(acc_->GetSpan(), pStream->GetDict());
+    if (decoded.has_value()) {
+      data_ = std::move(decoded.value());
       cloned_dict_ = ToDictionary(pStream->GetDict()->Clone());
-      cloned_dict_->RemoveFor("Filter");
+      cloned_dict_->SetNewFor<CPDF_Number>(
+          pdfium::stream::kLength, pdfium::checked_cast<int>(GetSpan().size()));
+      cloned_dict_->RemoveFor(pdfium::stream::kFilter);
       cloned_dict_->RemoveFor(pdfium::stream::kDecodeParms);
       DCHECK(!dict_);
       return;
