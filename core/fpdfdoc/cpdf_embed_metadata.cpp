@@ -13,14 +13,6 @@ namespace fpdfdoc {
 
 namespace {
 
-RetainPtr<CPDF_Dictionary> GetOrCreateEmbedMetadata(CPDF_Dictionary* owner) {
-  RetainPtr<CPDF_Dictionary> metadata = GetMutableEmbedMetadata(owner);
-  if (!metadata) {
-    metadata = owner->SetNewFor<CPDF_Dictionary>(kEmbedMetadataKey);
-  }
-  return metadata;
-}
-
 // The value at |key| when it has |type|, else null.
 RetainPtr<const CPDF_Object> GetTyped(const CPDF_Dictionary* metadata,
                                       ByteStringView key,
@@ -52,6 +44,14 @@ RetainPtr<CPDF_Dictionary> GetMutableEmbedMetadata(CPDF_Dictionary* owner) {
   auto copy = ToDictionary(shared->Clone());
   owner->SetFor(kEmbedMetadataKey, copy);
   return copy;
+}
+
+RetainPtr<CPDF_Dictionary> GetOrCreateEmbedMetadata(CPDF_Dictionary* owner) {
+  RetainPtr<CPDF_Dictionary> metadata = GetMutableEmbedMetadata(owner);
+  if (!metadata) {
+    metadata = owner->SetNewFor<CPDF_Dictionary>(kEmbedMetadataKey);
+  }
+  return metadata;
 }
 
 WideString GetEmbedMetadataString(const CPDF_Dictionary* metadata,

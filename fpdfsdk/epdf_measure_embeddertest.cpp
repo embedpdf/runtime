@@ -523,6 +523,81 @@ TEST_F(EPDFMeasureEmbedderTest, SharedIndirectMeasureAndNestedFormatsDetach) {
   EXPECT_FLOAT_EQ(1.0f / 72, value);
 }
 
+TEST_F(EPDFMeasureEmbedderTest, ShapeCaptionDetachesOnlyTheSharedMetadata) {
+  const std::string shape =
+      "<< /Type /Annot /Subtype /Polygon /Rect [10 10 80 80] "
+      "/Vertices [10 10 80 10 50 80] /EMBD_Metadata 6 0 R >>";
+  const std::string pdf = MakePdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] "
+      "/Annots [4 0 R 5 0 R] >>",
+      shape,
+      shape,
+      "<< /SchemaVersion 2 /Vendor 7 0 R /MeasurementCaptionCenter 8 0 R >>",
+      "<< /Note (keep) >>",
+      "[10 20]",
+  });
+  embedpdf_test::LayerFixture layer;
+  ASSERT_TRUE(layer.OpenBytes({pdf.begin(), pdf.end()}));
+  {
+    ScopedFPDFAnnotation a(EPDFPage_GetAnnotRaw(layer.layer, 0, 0));
+    const FS_POINTF center{30, 40};
+    ASSERT_TRUE(EPDFAnnot_SetShapeCaption(a.get(), true, &center));
+    EXPECT_EQ(1u, EPDFLayer_GetPromotedObjectCount(layer.layer));
+  }
+  auto check = [&]() {
+    ScopedFPDFAnnotation a(EPDFPage_GetAnnotRaw(layer.layer, 0, 0));
+    ScopedFPDFAnnotation b(EPDFPage_GetAnnotRaw(layer.layer, 0, 1));
+    FPDF_BOOL enabled, present;
+    FS_POINTF center;
+    ASSERT_TRUE(
+        EPDFAnnot_GetShapeCaption(a.get(), &enabled, &present, &center));
+    EXPECT_TRUE(enabled);
+    EXPECT_TRUE(present);
+    EXPECT_FLOAT_EQ(30, center.x);
+    EXPECT_FLOAT_EQ(40, center.y);
+    ASSERT_TRUE(
+        EPDFAnnot_GetShapeCaption(b.get(), &enabled, &present, &center));
+    EXPECT_FALSE(enabled);
+    EXPECT_TRUE(present);
+    EXPECT_FLOAT_EQ(10, center.x);
+    EXPECT_FLOAT_EQ(20, center.y);
+
+    CPDF_DocumentViewScope scope(CPDFDocumentFromFPDFDocument(layer.layer));
+    const auto* dict =
+        CPDFAnnotContextFromFPDFAnnotation(a.get())->GetAnnotDict();
+    auto metadata = ToDictionary(dict->GetObjectFor("EMBD_Metadata"));
+    ASSERT_TRUE(metadata);
+    EXPECT_EQ(2, metadata->GetIntegerFor("SchemaVersion"));
+    auto vendor = metadata->GetObjectFor("Vendor");
+    ASSERT_TRUE(vendor && vendor->IsReference());
+    EXPECT_EQ(7u, vendor->AsReference()->GetRefObjNum());
+  };
+  check();
+  ASSERT_TRUE(layer.Reopen(layer.SaveDelta()));
+  check();
+}
+
+TEST_F(EPDFMeasureEmbedderTest, ShapeCaptionRejectsMalformedMetadata) {
+  // A stream has its own dictionary. Replacing it would discard the stream.
+  const std::string pdf = MakePdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Annots [4 0 R] >>",
+      "<< /Type /Annot /Subtype /PolyLine /Rect [10 10 80 80] "
+      "/Vertices [10 10 80 80] /EMBD_Metadata 5 0 R >>",
+      Stream("keep"),
+  });
+  embedpdf_test::LayerFixture layer;
+  ASSERT_TRUE(layer.OpenBytes({pdf.begin(), pdf.end()}));
+  ScopedFPDFAnnotation a(EPDFPage_GetAnnotRaw(layer.layer, 0, 0));
+  ASSERT_TRUE(a);
+  EXPECT_FALSE(EPDFAnnot_SetShapeCaption(a.get(), true, nullptr));
+  EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(layer.layer));
+  EXPECT_FALSE(SaveDelta(layer.layer).changed);
+}
+
 TEST_F(EPDFMeasureEmbedderTest, LayerReadsPromoteNothingAndPageWritesOnlyPage) {
   embedpdf_test::LayerFixture layer;
   ASSERT_TRUE(layer.OpenBytes(Base()));
