@@ -87,11 +87,19 @@ EPDFDoc_ExportDictRawToOwnedBuffer(FPDF_DOCUMENT document,
 // without /Filter, /DecodeParms and /DL). So a save that only encodes a
 // stream again changes nothing. Never imported. NULL when |objnum| is not a
 // dictionary.
+//
+// |skip_metadata_strings| names string entries to omit from /EMBD_Metadata
+// (space-separated keys, NULL or empty for none). This applies to |objnum|
+// and, with Annots in |deep_keys|, every dictionary in its /Annots regardless
+// of subtype. Other reached objects keep all their metadata. With a nonempty
+// list, metadata compares by value even when indirect, and an empty
+// dictionary counts as absent. The document and raw captures keep every key.
 FPDF_EXPORT void* FPDF_CALLCONV
 EPDFDoc_ExportDictCanonicalToOwnedBuffer(FPDF_DOCUMENT document,
                                          uint32_t objnum,
                                          FPDF_BYTESTRING deep_keys,
                                          FPDF_BYTESTRING skip_keys,
+                                         FPDF_BYTESTRING skip_metadata_strings,
                                          unsigned long* out_size);
 
 // Experimental EmbedPDF Extension API.
