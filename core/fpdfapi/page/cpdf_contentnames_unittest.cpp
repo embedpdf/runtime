@@ -29,14 +29,15 @@ ResourceNamesByType NamesIn(CPDF_Document* document,
 
 TEST_F(CPDFContentNamesTest, NamesEachNameUnderItsOperatorsType) {
   auto document = std::make_unique<CPDF_TestDocument>();
-  // A name inside a string is text, and a marked-content tag or property
-  // list no resource pruning covers; #20 decodes.
+  // A name inside a string is text, and a marked-content tag names no
+  // resource; #20 decodes.
   EXPECT_EQ((ResourceNamesByType{{"ExtGState", {"GS0"}},
                                  {"ColorSpace", {"CS0", "Spot 1"}},
                                  {"Pattern", {"P0"}},
                                  {"Font", {"F1"}},
                                  {"XObject", {"Im0"}},
-                                 {"Shading", {"Sh0"}}}),
+                                 {"Shading", {"Sh0"}},
+                                 {"Properties", {"MC0"}}}),
             NamesIn(document.get(),
                     "q /GS0 gs /CS0 cs 0 1 0 /P0 scn BT /F1 12 Tf "
                     "(a /NotAName) Tj ET /OC /MC0 BDC /Im0 Do EMC "
@@ -50,6 +51,17 @@ TEST_F(CPDFContentNamesTest, KeepsTypesOfOneNameApart) {
   auto document = std::make_unique<CPDF_TestDocument>();
   EXPECT_EQ((ResourceNamesByType{{"Font", {"R1"}}}),
             NamesIn(document.get(), "BT /R1 12 Tf (x) Tj ET", nullptr));
+}
+
+// BDC and DP name a property list after their tag; one held inline names
+// nothing, nor does BMC's tag.
+TEST_F(CPDFContentNamesTest, NamesPropertyListsMarkedContentLooksUp) {
+  auto document = std::make_unique<CPDF_TestDocument>();
+  EXPECT_EQ((ResourceNamesByType{{"Properties", {"MC0", "MC1"}}}),
+            NamesIn(document.get(),
+                    "/Span <</ActualText (x) /MCID 0>> BDC EMC "
+                    "/Artifact BMC EMC /OC /MC0 BDC EMC /Pt /MC1 DP",
+                    nullptr));
 }
 
 TEST_F(CPDFContentNamesTest, StepsOverInlineImageData) {

@@ -40,6 +40,7 @@
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "core/fpdfapi/render/cpdf_docrenderdata.h"
+#include "core/fpdfdoc/cpdf_appearancegenerator.h"
 #include "core/fpdfdoc/cpdf_formcontrol.h"
 #include "core/fpdfdoc/cpdf_formfield.h"
 #include "core/fpdfdoc/cpdf_interactiveform.h"
@@ -1919,6 +1920,26 @@ bool AnySigned(const SignatureModel& model) {
                      [](const SignatureRecord& r) { return r.is_signed; });
 }
 
+// The resources an appearance without its own reads its names in: its
+// page's, which a page may inherit from a /Pages node above it, found as
+// CPDF_Page::GetPageAttr() finds them. Null for a widget on no page.
+RetainPtr<const CPDF_Dictionary> PageResourcesOf(CPDF_Document* doc,
+                                                 uint32_t page_objnum) {
+  std::set<const CPDF_Dictionary*> seen;
+  for (RetainPtr<const CPDF_Dictionary> node =
+           page_objnum
+               ? ToDictionary(doc->GetOrParseIndirectObject(page_objnum))
+               : nullptr;
+       node && seen.insert(node.Get()).second;
+       node = node->GetDictFor("Parent")) {
+    if (RetainPtr<const CPDF_Object> resources =
+            node->GetDirectObjectFor("Resources")) {
+      return resources->GetDict();
+    }
+  }
+  return nullptr;
+}
+
 std::vector<WideString> WideStrings(const FPDF_WIDESTRING* items, int count) {
   std::vector<WideString> out;
   if (!items || count <= 0) {
@@ -2287,6 +2308,18 @@ EPDFSig_Prepare(FPDF_DOCUMENT candidate,
   if (timestamp && fieldmdp_action != EPDF_SIG_FIELD_ACTION_NONE) {
     return 0;  // a locked field cannot host a document timestamp
   }
+  // A box an older runtime drew has no /Resources, and Acrobat fails to
+  // check a signature whose field's appearance has none ("Expected a dict
+  // object"). Signing a field may change its appearance, so the widget
+  // signed gets a new stream that holds them. A document timestamp, which
+  // may follow under any permission, changes nothing beyond its value.
+  RetainPtr<const CPDF_Dictionary> widget =
+      timestamp || record.widget_objnum == 0
+          ? nullptr
+          : ToDictionary(doc->GetOrParseIndirectObject(record.widget_objnum));
+  const bool give_resources =
+      widget &&
+      CPDF_AppearanceGenerator::NormalAppearanceWithoutResources(widget.Get());
 
   // ---- Apply. ----
   RetainPtr<CPDF_Dictionary> mutable_field =
@@ -2374,6 +2407,15 @@ EPDFSig_Prepare(FPDF_DOCUMENT candidate,
   }
   if (fieldmdp_action != EPDF_SIG_FIELD_ACTION_NONE) {
     LockFields(doc, fieldmdp_action, fieldmdp_fields, field_objnum);
+  }
+  if (give_resources) {
+    RetainPtr<CPDF_Dictionary> mutable_widget =
+        ToDictionary(doc->GetMutableIndirectObject(record.widget_objnum));
+    if (mutable_widget) {
+      CPDF_AppearanceGenerator::GiveNormalAppearanceResources(
+          doc, mutable_widget.Get(),
+          PageResourcesOf(doc, record.page_objnum).Get());
+    }
   }
   if (certification != 0) {
     RetainPtr<CPDF_Dictionary> perms = root->GetOrCreateDictFor("Perms");

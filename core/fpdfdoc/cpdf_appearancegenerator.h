@@ -60,6 +60,21 @@ class CPDF_AppearanceGenerator {
   static void GenerateBoxFormAP(CPDF_Document* doc,
                                 CPDF_Dictionary* annot_dict);
 
+  // A widget's normal appearance when it is one stream (no states) without a
+  // /Resources dictionary, as a box an older runtime drew is; else null.
+  static RetainPtr<const CPDF_Stream> NormalAppearanceWithoutResources(
+      const CPDF_Dictionary* annot_dict);
+
+  // Gives a widget whose normal appearance is such a stream a new one with
+  // the same drawing that holds /Resources: an empty dictionary when the
+  // drawing names nothing, else a copy of `page_resources`, the resources it
+  // was read with until now (its page's). The old stream is left as it is:
+  // another widget may show it. Returns whether the widget has a new stream.
+  static bool GiveNormalAppearanceResources(
+      CPDF_Document* doc,
+      CPDF_Dictionary* annot_dict,
+      const CPDF_Dictionary* page_resources);
+
   // A check box's Off and on appearances: the box, and when on, the symbol
   // its /MK /CA names (a check by default) in its /DA colour (black by
   // default).
