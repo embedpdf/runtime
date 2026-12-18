@@ -47,9 +47,10 @@ FPDF_EXPORT int FPDF_CALLCONV EPDFDoc_GetRevisionCount(FPDF_DOCUMENT document);
 
 // Experimental EmbedPDF Extension API.
 // Byte offsets of revision |index|: |out_end| is the offset just past the
-// closing "%%EOF" line ending (the revision is bytes [0, end)), and
-// |out_xref_offset| is the offset of the cross-reference section the
-// revision's startxref points at. Either out-param may be NULL.
+// line ending that closes "%%EOF", or just past "%%EOF" where none follows it
+// (the revision is bytes [0, end)), and |out_xref_offset| is the offset of
+// the cross-reference section the revision's startxref points at. Either
+// out-param may be NULL.
 // Returns FALSE when |index| is out of range or the chain is invalid.
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFDoc_GetRevision(FPDF_DOCUMENT document,
@@ -116,8 +117,9 @@ typedef struct epdf_signature_model_t__* EPDF_SIGNATURE_MODEL;
 
 // /ByteRange coverage of a signed field.
 //   WHOLE_REVISION: [0, a) U [b, c) is a prefix whose end is a revision end
-//                   and whose hole [a, b) is exactly the /Contents string,
-//                   angle brackets included.
+//                   (or that revision's "%%EOF", before its line ending) and
+//                   whose hole [a, b) is exactly the /Contents string, angle
+//                   brackets included.
 //                   The hole is verified against the PHYSICAL location of
 //                   this signature's /Contents value in the file, never by
 //                   byte equality alone.

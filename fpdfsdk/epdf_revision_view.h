@@ -22,10 +22,15 @@ class IFX_SeekableReadStream;
 
 namespace epdf {
 
-// One revision of a file: where its bytes end (just past the closing EOL of
-// its %%EOF) and where the cross-reference section that closes it starts.
+// One revision of a file: where its bytes end (just past the line ending
+// that closes its %%EOF, or just past the %%EOF where none follows it), where
+// its %%EOF itself ends, and where the cross-reference section that closes it
+// starts. A signature seals the revision when its range stops at either end:
+// some signers stop at the %%EOF, and the line ending arrives with the next
+// update.
 struct RevisionInfo {
   FX_FILESIZE end = 0;
+  FX_FILESIZE marker_end = 0;
   FX_FILESIZE xref_offset = 0;
 };
 
