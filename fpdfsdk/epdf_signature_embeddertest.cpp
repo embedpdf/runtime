@@ -3360,6 +3360,18 @@ std::string WithPageUpdate(const std::string& bytes, const std::string& gap) {
       .bytes;
 }
 
+// |p| with |comment| on a line of its own before its cross-reference table.
+RawPdf WithCommentBeforeXref(RawPdf p, const std::string& comment) {
+  const std::string was = "startxref\n" + std::to_string(p.xref) + "\n";
+  p.bytes.insert(p.xref, comment + "\n");
+  p.xref += comment.size() + 1;
+  const size_t at = p.bytes.rfind(was);
+  EXPECT_NE(std::string::npos, at);
+  p.bytes.replace(at, was.size(),
+                  "startxref\n" + std::to_string(p.xref) + "\n");
+  return p;
+}
+
 }  // namespace
 
 TEST_F(EPDFSignatureEmbedderTest, UpdateAfterBareEofStartsOnItsOwnLine) {
@@ -3553,4 +3565,40 @@ TEST_F(EPDFSignatureEmbedderTest, UpdateRightAfterBareEofKeepsItsRevisions) {
   embedpdf_test::ScopedTestDocument noted_doc = OpenRaw(noted);
   ASSERT_TRUE(noted_doc);
   EXPECT_EQ(1, EPDFDoc_GetRevisionCount(noted_doc.get()));
+}
+
+TEST_F(EPDFSignatureEmbedderTest, CommentStartingLikeBareEofStaysAComment) {
+  // "%%EOF" with a digit right after it ends a revision only where it follows
+  // "startxref" and its offset, and an object's header follows it. Anywhere
+  // else the line is a comment, whatever it goes on to say. Read as a marker
+  // it would be cut short and its rest read as words: the walk would stop
+  // there and the file would have no revisions.
+  for (const char* comment :
+       {"%%EOF2026 draft", "%%EOF12", "%EOF1", "%%EOF12 0 obj"}) {
+    SCOPED_TRACE(comment);
+    const RawPdf form = WithCommentBeforeXref(FormObjects(), comment);
+    embedpdf_test::ScopedTestDocument doc = OpenRaw(form);
+    ASSERT_TRUE(doc);
+    EXPECT_EQ(1, EPDFDoc_GetRevisionCount(doc.get()));
+    EXPECT_EQ(form.bytes.size(), RevisionEnd(doc.get(), 0));
+
+    // And it is signed like any other file.
+    Sealed sealed;
+    ASSERT_TRUE(SignField(doc.get(), 6, DefaultPrepare(), &sealed));
+    const std::string bytes = BytesOf(sealed);
+    embedpdf_test::ScopedTestDocument signed_doc = OpenBytes(bytes);
+    ASSERT_TRUE(signed_doc);
+    EXPECT_EQ(2, EPDFDoc_GetRevisionCount(signed_doc.get()));
+    const SignatureFacts facts = FactsOf(signed_doc.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+    EXPECT_EQ(1, facts.revision);
+  }
+
+  // After "startxref" too, the marker needs an object's header behind it:
+  // "%%EOF12" where a file ends closes no revision.
+  RawPdf odd = EndingAtBareEof(FormObjects());
+  odd.bytes += "12\n";
+  embedpdf_test::ScopedTestDocument odd_doc = OpenRaw(odd);
+  ASSERT_TRUE(odd_doc);
+  EXPECT_EQ(-1, EPDFDoc_GetRevisionCount(odd_doc.get()));
 }
