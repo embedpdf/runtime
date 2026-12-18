@@ -496,6 +496,17 @@ void CPDF_SyntaxParser::RecordingToNextWord() {
         // If we now have a \r, that's not followed by a \n, so both are OK.
         if (ch == '\r' || ch == '\n') {
           trailer_ends_->push_back(pos_);
+        } else if (FXSYS_IsDecimalDigit(static_cast<char>(ch))) {
+          // EmbedPDF(signatures): "%%EOF12 0 obj". A writer appended an
+          // update right after a file that ended at its "%%EOF" (upstream's
+          // creator does, and so did ours). The marker still closes its
+          // revision, which ends here, and the digit starts the update's
+          // first object: it is the next word, not the rest of a comment.
+          // Without this the walk loses that object, stops, and the file has
+          // no revisions at all.
+          trailer_ends_->push_back(pos_ - 1);
+          eof_state = EofState::kNonPercent;
+          break;
         }
         eof_state = EofState::kInvalid;
         break;

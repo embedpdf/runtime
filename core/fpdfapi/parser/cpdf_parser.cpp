@@ -253,6 +253,9 @@ CPDF_Parser::Error CPDF_Parser::StartParseInternal() {
   xref_stream_ = false;
 
   last_xref_offset_ = ParseStartXRef();
+  // EmbedPDF(bug-fix): noted here, where reading "startxref" has left the end
+  // of the file in the read buffer.
+  EndsInLineEnding();
   if (last_xref_offset_ >= kPDFHeaderSize) {
     if (!LoadAllCrossRefTablesAndStreams(last_xref_offset_)) {
       if (!RebuildCrossRef()) {
@@ -1269,6 +1272,21 @@ const std::vector<unsigned int>& CPDF_Parser::GetCachedTrailerEnds() {
     cached_trailer_ends_ = GetTrailerEnds();
   }
   return cached_trailer_ends_.value();
+}
+
+// EmbedPDF(bug-fix): a file whose last byte can't be read (a linearized file
+// that is still being fetched) counts as not ending in one, and is asked
+// again the next time.
+bool CPDF_Parser::EndsInLineEnding() {
+  if (!ends_in_line_ending_.has_value()) {
+    const FX_FILESIZE size = syntax_->GetDocumentSize();
+    uint8_t last = 0;
+    if (size <= 0 || !syntax_->GetCharAt(size - 1, last)) {
+      return false;
+    }
+    ends_in_line_ending_ = PDFCharIsLineEnding(last);
+  }
+  return ends_in_line_ending_.value();
 }
 
 FX_FILESIZE CPDF_Parser::GetFileHeaderOffset() const {

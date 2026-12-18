@@ -121,6 +121,20 @@ std::optional<FX_FILESIZE> ReadStartXRefBefore(IFX_SeekableReadStream* file,
   return value;
 }
 
+// Where the "%%EOF" of a revision that ends at |end| itself ends: |end| less
+// the one line ending the scan took with the marker ("\r\n", "\r" or "\n"),
+// or |end| where the marker had none.
+FX_FILESIZE MarkerEndBefore(IFX_SeekableReadStream* file, FX_FILESIZE end) {
+  std::array<uint8_t, 2> tail = {0, 0};
+  if (end < 2 || !file->ReadBlockAtOffset(tail, end - 2)) {
+    return end;
+  }
+  if (tail[1] == '\n') {
+    return tail[0] == '\r' ? end - 2 : end - 1;
+  }
+  return tail[1] == '\r' ? end - 1 : end;
+}
+
 std::optional<std::vector<RevisionInfo>> ComputeRevisions(CPDF_Parser* parser);
 
 // The revisions of |view|'s bytes, computed once per view and cached on it
@@ -203,13 +217,15 @@ std::optional<std::vector<RevisionInfo>> ComputeRevisions(CPDF_Parser* parser) {
     if (!contained) {
       continue;
     }
+    const FX_FILESIZE marker_end = MarkerEndBefore(file.Get(), end);
     // Later boundaries closing the same section (a linearized file's second
     // %%EOF) replace the earlier one rather than adding a revision.
     if (!revisions.empty() &&
         revisions.back().xref_offset == startxref.value() + header_offset) {
       revisions.back().end = end;
+      revisions.back().marker_end = marker_end;
     } else {
-      revisions.push_back({end, startxref.value() + header_offset});
+      revisions.push_back({end, marker_end, startxref.value() + header_offset});
     }
     last_section_closed = startxref.value() == parser->GetLastXRefOffset();
   }
@@ -951,9 +967,13 @@ void ComputeCoverage(IFX_SeekableReadStream* file,
   if (!revisions.has_value()) {
     return;
   }
+  // The range may stop at the revision's end or at its "%%EOF", before the
+  // line ending: both hold everything the revision says.
   int revision_index = -1;
   for (size_t i = 0; i < revisions->size(); ++i) {
-    if (static_cast<uint64_t>((*revisions)[i].end) == signed_end) {
+    const RevisionInfo& revision = (*revisions)[i];
+    if (static_cast<uint64_t>(revision.end) == signed_end ||
+        static_cast<uint64_t>(revision.marker_end) == signed_end) {
       revision_index = static_cast<int>(i);
       break;
     }

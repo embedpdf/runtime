@@ -90,6 +90,25 @@ class SavedPdfCheckerTest(unittest.TestCase):
                      f'startxref\n{start}\n%%EOF\n').encode()
         self.assertEqual(1, self.check(base + revision, len(base)))
 
+    def test_update_right_after_the_last_byte_fails(self):
+        # A file that ends at "%%EOF", and an update that starts at the very
+        # next byte: "%%EOF3 0 obj". With a line ending first, it passes.
+        base, previous = fixture()
+        base = base[:-1]
+        body = b'3 0 obj\n<</Type/Page/Parent 2 0 R/MediaBox[0 0 100 100]/Resources<<>>/Rotate 90>>\nendobj\n'
+
+        def updated(gap):
+            at = len(base) + len(gap)
+            start = at + len(body)
+            return base + gap + body + (
+                f'xref\n3 1\n{at:010} 00000 n\r\n'
+                f'trailer\n<</Root 1 0 R/Size 4/Prev {previous}>>\n'
+                f'startxref\n{start}\n%%EOF\n').encode()
+
+        self.assertEqual(1, self.check(updated(b'\r\n'), len(base)))
+        with self.assertRaisesRegex(InvalidSavedPdf, 'line of its own'):
+            self.check(updated(b''), len(base))
+
     def test_strings_and_stream_payloads_are_not_references(self):
         data = b'1 0 obj <</A (nested \\( 9 5 R (endobj)) /B <3920352052> /C 2 0 R>>stream\n99 2 R'
         words = list(tokens(data, 0))

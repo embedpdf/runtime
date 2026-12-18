@@ -401,6 +401,10 @@ bool CPDF_Creator::WriteNewObjs() {
       continue;
     }
 
+    // EmbedPDF(bug-fix): the update's first object starts a line.
+    if (!StartUpdateOnOwnLine()) {
+      return false;
+    }
     object_offsets_[objnum] = archive_->CurrentOffset();
 
     auto it = font_obj_overrides.find(objnum);
@@ -423,6 +427,18 @@ bool CPDF_Creator::CheckEmittedOffset(FX_FILESIZE offset) {
   }
   failure_reason_ = FailureReason::kAppendOnlyOffsetTooLarge;
   return false;
+}
+
+// EmbedPDF(bug-fix): an update starts on a line of its own. The line ending
+// is written with the update's first object and not when the original bytes
+// are copied: a save that finds nothing to append stays the file's own
+// bytes, and an append-only delta stays empty.
+bool CPDF_Creator::StartUpdateOnOwnLine() {
+  if (!line_ending_owed_) {
+    return true;
+  }
+  line_ending_owed_ = false;
+  return archive_->WriteString("\r\n");
 }
 
 // EmbedPDF(layer-save, save-traversal): an incremental save writes the objects
@@ -562,6 +578,14 @@ CPDF_Creator::Stage CPDF_Creator::WriteDoc_Stage1() {
         object_offsets_[num] = parser_->GetObjectPositionOrZero(num);
       }
     }
+    // EmbedPDF(bug-fix): upstream started an update at the byte after the
+    // file's last one. Many files end at "%%EOF" with no line ending, and
+    // such a file then read "%%EOF12 0 obj": the update's first object header
+    // sat in the comment line. A reader that walks the file lost that object
+    // and the end of the revision before it, so no signature in the file
+    // could be matched to a revision. The same holds for an append-only
+    // delta, which is appended to the same bytes.
+    line_ending_owed_ = !parser_->EndsInLineEnding();
     stage_ = Stage::kInitWriteObjs20;
   }
   // EmbedPDF(layer-save): no InitNewObjNumOffsets() here: Create() picks the
@@ -602,6 +626,10 @@ CPDF_Creator::Stage CPDF_Creator::WriteDoc_Stage2() {
       // dictionary (BuildTrailer()).
       const uint32_t encryption_number = trailer_->encryption_number();
       last_obj_num_ = std::max(last_obj_num_, encryption_number);
+      // EmbedPDF(bug-fix): it may be the update's first object.
+      if (!StartUpdateOnOwnLine()) {
+        return Stage::kInvalid;
+      }
       FX_FILESIZE saveOffset = archive_->CurrentOffset();
       if (!WriteIndirectObj(encryption_number, encrypt_dict_.Get())) {
         return Stage::kInvalid;
@@ -945,6 +973,8 @@ bool CPDF_Creator::Create(Mask<CreateFlags> flags, int32_t file_version) {
   changed_since_load_ = false;
   decided_unchanged_ = false;
   skip_empty_revision_ = false;
+  // EmbedPDF(bug-fix): see StartUpdateOnOwnLine().
+  line_ending_owed_ = false;
 
   // EmbedPDF(save-security): no save without a secure new identifier.
   if (!InitID()) {

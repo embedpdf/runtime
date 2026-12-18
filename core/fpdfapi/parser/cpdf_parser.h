@@ -164,6 +164,10 @@ class CPDF_Parser {
   // EmbedPDF(signatures): GetTrailerEnds() walks the whole document; this
   // caches it. Positions are header-relative, like GetTrailerEnds().
   const std::vector<unsigned int>& GetCachedTrailerEnds();
+  // EmbedPDF(bug-fix): whether the file's last byte is a line ending. An
+  // update appended to a file that doesn't end in one starts with one
+  // (CPDF_Creator::StartUpdateOnOwnLine()).
+  bool EndsInLineEnding();
 
   // EmbedPDF(signatures): bytes preceding the %PDF header. Parser offsets are
   // relative to it; file offsets (a signature's /ByteRange) are not.
@@ -294,6 +298,9 @@ class CPDF_Parser {
   // EmbedPDF(signatures): see GetCrossRefSections() / GetCachedTrailerEnds().
   std::vector<CrossRefSection> cross_ref_sections_;
   std::optional<std::vector<unsigned int>> cached_trailer_ends_;
+  // EmbedPDF(bug-fix): see EndsInLineEnding(). Noted while the file is
+  // opened, so that a save reads nothing to learn it.
+  std::optional<bool> ends_in_line_ending_;
 };
 
 #endif  // CORE_FPDFAPI_PARSER_CPDF_PARSER_H_
