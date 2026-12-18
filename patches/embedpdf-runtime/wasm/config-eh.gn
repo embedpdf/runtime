@@ -1,0 +1,20 @@
+# Copyright 2026 CloudPDF LTD
+# SPDX-License-Identifier: Apache-2.0
+
+# wasm/config.gn for wasm32-eh: setjmp/longjmp and C++ exceptions through
+# WebAssembly's exception handling (docs/embedpdf/fork-ledger.md, rule
+# wasm-exceptions).
+
+config("compiler") {
+  defines = [
+    # Enable fseeko() and ftello() (required by libopenjpeg20)
+    # https://github.com/emscripten-core/emscripten/issues/4932
+    "_POSIX_C_SOURCE=200112",
+  ]
+
+  cflags = [
+    "-fwasm-exceptions",
+    "-sSUPPORT_LONGJMP=wasm",
+  ]
+  ldflags = cflags
+}

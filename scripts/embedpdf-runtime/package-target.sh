@@ -39,7 +39,7 @@ case "$TARGET" in
     LIB_SOURCE="$OUT/libembedpdf.so"
     LIB_DEST="$STAGING/lib/libembedpdf.so"
     ;;
-  linuxmusl-*|wasm32)
+  linuxmusl-*|wasm32*)
     LIB_SOURCE="$OUT/obj/libembedpdf.a"
     LIB_DEST="$STAGING/lib/libembedpdf.a"
     ;;
@@ -89,6 +89,12 @@ if [[ -n "${DLL_SOURCE:-}" ]]; then
   cp "$DLL_SOURCE" "$DLL_DEST"
 fi
 cp "$OUT/args.gn" "$STAGING/args.gn"
+# A wasm archive names its emsdk (rule wasm-exceptions): a program links it
+# with the same one.
+EMSDK_METADATA=""
+if [[ "$TARGET" == wasm32* ]]; then
+  EMSDK_METADATA=$',\n  "emsdkVersion": "'"$("$SOURCE_DIR/scripts/embedpdf-runtime/emsdk-version.sh" "$TARGET")"'"'
+fi
 cp "$SOURCE_DIR/LICENSE" "$STAGING/LICENSES/PDFIUM_LICENSE"
 
 cat > "$STAGING/BUILD-METADATA.json" <<EOF
@@ -96,7 +102,7 @@ cat > "$STAGING/BUILD-METADATA.json" <<EOF
   "name": "embedpdf-runtime",
   "target": "$TARGET",
   "sha": "$SHA",
-  "createdAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  "createdAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"${EMSDK_METADATA}
 }
 EOF
 

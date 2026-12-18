@@ -90,6 +90,11 @@ jobs:
         shell: bash
         run: scripts/embedpdf-runtime/tests/target-args.test.sh
 
+      # Each wasm target's emsdk, which the build rows install.
+      - name: Test the emsdk versions
+        shell: bash
+        run: scripts/embedpdf-runtime/tests/emsdk-version.test.sh
+
       # What rerun-lost-jobs.yml decides, on recorded attempts. That workflow
       # runs only from the default branch, so a change to it is tested here
       # before it merges.
@@ -187,6 +192,7 @@ jobs:
           - { target: linuxmusl-x64,    runner: ubuntu-24.04 }
           - { target: linuxmusl-arm64,  runner: ubuntu-24.04 }
           - { target: wasm32,           runner: ubuntu-24.04 }
+          - { target: wasm32-eh,        runner: ubuntu-24.04 }
           - { target: darwin-arm64,     runner: macos-15, then: darwin-x64 }
           - { target: win32-x64,        runner: windows-2022 }
           - { target: win32-arm64,      runner: windows-2022 }
@@ -195,7 +201,6 @@ jobs:
           - { target: android-x64,      runner: ubuntu-24.04 }
     env:
       DEPOT_TOOLS_WIN_TOOLCHAIN: 0
-      EMSDK_VERSION: 3.1.72
       MUSL_URLS: ${{ secrets.MUSL_URL || 'https://more.musl.cc https://musl.cc' }}
     steps:
       - uses: actions/checkout@v6
@@ -242,12 +247,14 @@ jobs:
 
           echo "Failed to download musl toolchain for $triple" >&2
           exit 1
+      # The target's own emsdk (emsdk-version.sh).
       - name: Install Emscripten
-        if: matrix.target == 'wasm32'
+        if: startsWith(matrix.target, 'wasm32')
         shell: bash
         env:
           DEPOT_TOOLS_PYTHON_BYPASS: '1'
         run: |
+          EMSDK_VERSION="$(scripts/embedpdf-runtime/emsdk-version.sh "${{ matrix.target }}")"
           mkdir -p third_party
           if [[ -d third_party/emsdk ]]; then
             git -C third_party/emsdk pull
