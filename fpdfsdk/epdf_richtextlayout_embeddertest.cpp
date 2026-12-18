@@ -662,3 +662,55 @@ TEST_F(EPDFRichTextLayoutEmbedderTest, ALineLooksAtItsOwnGlyphs) {
     check(Arrange(text, /*rtl=*/false, kWidth), letters);
   }
 }
+
+// A letter spacing below zero can put an advance below zero, and then a
+// longer text may be narrower than a shorter one. Such a text's line ends
+// are tried one by one, with no search among them: a line takes all that is
+// left when the whole fits, though a word of it alone does not, and an end
+// that does not fit stops the line at the last one that did.
+TEST_F(EPDFRichTextLayoutEmbedderTest, AnAdvanceBelowZeroIsTriedEndByEnd) {
+  struct Case {
+    const wchar_t* text;
+    float letter_spacing;
+    float width;
+    std::vector<WideString> lines;
+  };
+  const std::vector<Case> cases = {
+      // "Hello" is 11.3 pt wide and "Hello i" 10.9 pt: an "l" and an "i"
+      // are narrower than the spacing takes away.
+      {L"Hello i", -3.2f, 11.0f, {L"Hello i"}},
+      // The zero-width space is half a point below zero: "ab" is too wide,
+      // and "b", the space and "c" together are not.
+      {L"ab\x200B"
+       L"cdef",
+       -0.5f,
+       12.0f,
+       {L"a",
+        L"b\x200B"
+        L"c",
+        L"d", L"ef"}},
+  };
+  for (const char* family : {"Helvetica", "Arimo"}) {
+    SCOPED_TRACE(family);
+    for (const Case& c : cases) {
+      SCOPED_TRACE(WideString(c.text).ToUTF8().c_str());
+      CPDF_RichTextDocument document;
+      document.body.family = WideString::FromASCII(family);
+      document.body.size = kSize;
+      document.body.letter_spacing = c.letter_spacing;
+      CPDF_RichTextParagraph paragraph;
+      paragraph.runs.push_back({c.text, {}});
+      document.paragraphs.push_back(std::move(paragraph));
+
+      std::vector<WideString> lines;
+      for (const Line& line : Arrange(document, c.width)) {
+        WideString text;
+        for (const GlyphRun& run : line.runs) {
+          text += run.text;
+        }
+        lines.push_back(text);
+      }
+      EXPECT_EQ(c.lines, lines);
+    }
+  }
+}

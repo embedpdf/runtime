@@ -537,6 +537,9 @@ struct CPDF_RichTextLayout::Impl {
     if (begin >= end) {
       return {};
     }
+    if (begin <= item.begin && end >= item.end) {
+      return item.glyphs;  // the whole item: nothing to look for
+    }
     // The first glyph at or past character |pos|, in the order shaped.
     auto reaching = [&item](size_t pos) {
       return std::partition_point(item.glyphs.begin(), item.glyphs.end(),
@@ -628,13 +631,15 @@ struct CPDF_RichTextLayout::Impl {
   }
 
   // How many of |ends|, from the first on, the ink of [begin, end) fits
-  // |limit| at. A longer text is taken to have no less ink, so the ends
-  // that fit come first, and the last of them is found in a few looks: the
-  // step doubles until an end does not fit, then halves.
+  // |limit| at, in a segment with no advance below zero. There a longer
+  // text has no less ink, so the ends that fit come first, and the last of
+  // them is found in a few looks: the step doubles until an end does not
+  // fit, then halves.
   static size_t CountFitting(const Segment& segment,
                              size_t begin,
                              pdfium::span<const size_t> ends,
                              float limit) {
+    DCHECK(!segment.narrows);
     size_t fitting = 0;            // ends[0, fitting) fit
     size_t failing = ends.size();  // ends[failing], when there is one, doesn't
     for (size_t step = 1; fitting < failing; step *= 2) {
@@ -673,6 +678,32 @@ struct CPDF_RichTextLayout::Impl {
       }
     }
     return 0;
+  }
+
+  // The furthest of |ends| (in order) that is a cluster boundary and whose
+  // ink, from |begin|, fits |limit|: the last before the first that does
+  // not fit. 0 when there is none.
+  static size_t FurthestFitting(const Segment& segment,
+                                size_t begin,
+                                pdfium::span<const size_t> ends,
+                                float limit) {
+    if (!segment.narrows) {
+      return LastBoundary(
+          segment, ends.first(CountFitting(segment, begin, ends, limit)));
+    }
+    // With an advance below zero a longer text may have less ink, so an end
+    // that fits says nothing of the ends before it: each is tried in turn.
+    size_t furthest = 0;
+    for (size_t end : ends) {
+      if (!IsClusterBoundary(segment, end)) {
+        continue;
+      }
+      if (!InkFits(segment, begin, end, limit)) {
+        break;
+      }
+      furthest = end;
+    }
+    return furthest;
   }
 
   // The places in (0, length) that |marks| marks, in order.
@@ -1059,13 +1090,10 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::Arrange(
       for (Segment& segment : segments) {
         impl.Itemize(&segment, rtl, styles);
         const size_t length = segment.text.GetLength();
-        // Where a line may end: at each break opportunity, and at the
-        // segment's end.
-        std::vector<size_t> line_ends =
+        // Where a line may end before the segment does: at each break
+        // opportunity.
+        const std::vector<size_t> line_ends =
             Impl::MarkedPlaces(BreakOpportunities(segment.text));
-        if (length > 0) {
-          line_ends.push_back(length);
-        }
         // Where a word wider than the line may break: at each grapheme.
         // Listed when the first such word is met.
         std::optional<std::vector<size_t>> grapheme_ends;
@@ -1081,10 +1109,9 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::Arrange(
           // ends at the furthest opportunity whose ink fits.
           const float limit = avail + kEpsilon;
           size_t best = length;
-          const pdfium::span<const size_t> ends = Impl::After(line_ends, pos);
-          const size_t fitting = Impl::CountFitting(segment, pos, ends, limit);
-          if (fitting < ends.size()) {
-            best = Impl::LastBoundary(segment, ends.first(fitting));
+          if (!Impl::InkFits(segment, pos, length, limit)) {
+            best = Impl::FurthestFitting(segment, pos,
+                                         Impl::After(line_ends, pos), limit);
             if (best == 0) {
               // A word wider than the line breaks inside itself, at a
               // grapheme that is also a cluster boundary (Acrobat does):
@@ -1095,10 +1122,8 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::Arrange(
               }
               const pdfium::span<const size_t> breaks =
                   Impl::After(*grapheme_ends, pos);
-              const size_t fitting_breaks =
-                  Impl::CountFitting(segment, pos, breaks, limit);
               size_t fallback =
-                  Impl::LastBoundary(segment, breaks.first(fitting_breaks));
+                  Impl::FurthestFitting(segment, pos, breaks, limit);
               if (fallback == 0) {
                 for (size_t place : breaks) {
                   if (Impl::IsClusterBoundary(segment, place)) {
