@@ -5,19 +5,26 @@
 # Builds testing/tools/epdf_run_target.c against a target's packaged archive,
 # as an app would, for the oldest system the archive was built for (its
 # args.gn), and runs it where this host can:
-#   ios-sim-arm64   in a new iOS simulator (macOS);
+#   ios-sim-arm64, ios-sim-static-arm64   in a new iOS simulator (macOS);
 #   android-x64     on a new Android emulator at that API level (Linux, KVM),
 #                   or on the device ANDROID_SERIAL names;
-#   darwin-arm64    on this Mac, if it has Apple silicon;
-#   darwin-x64      on this Mac: on Intel, or under Rosetta on Apple silicon;
+#   darwin-arm64, darwin-static-arm64   on this Mac, if it has Apple silicon;
+#   darwin-x64, darwin-static-x64   on this Mac: on Intel, or under Rosetta on
+#                   Apple silicon;
 #   win32-x64, win32-arm64   on this Windows machine, if it has the target's
 #                   CPU, built with its clang and Visual C++ libraries, once
 #                   the archive's DLL has passed check_windows_dll;
-#   ios-arm64, android-arm64, and the others where they can't run: linked only,
+#   ios-arm64, ios-static-arm64, android-arm64, and the others where they
+#                   can't run: linked only,
 #                   or a failure with EMBEDPDF_MUST_RUN=1.
 #
+# A static archive (darwin-static-*, ios-static-*, ios-sim-static-*) is linked
+# into the program with the SDK's C++ library and the frameworks the library
+# needs, as an app links it.
+#
 # When EmbedPDFRuntime.xcframework.zip of package-xcframework.sh is in
-# PDF_RUNTIME_ARTIFACT_DIR too, it is used the same way:
+# PDF_RUNTIME_ARTIFACT_DIR too, it is used the same way, except for a static
+# archive, which the XCFramework doesn't hold:
 #   ios-*       testing/tools/epdf_run_target.swift is built against the
 #               target's slice, and runs in each simulator after the C program;
 #   darwin-*    the C program and the Swift program are built against the
@@ -59,7 +66,7 @@ XCFRAMEWORK_ZIP="$ARTIFACT_DIR/EmbedPDFRuntime.xcframework.zip"
 PDF="$SOURCE_DIR/testing/resources/hello_world.pdf"
 EXPECTED_TEXT="Hello, world!"
 
-TARGETS="ios-arm64 ios-sim-arm64 android-arm64 android-x64 darwin-arm64 darwin-x64 win32-x64 win32-arm64"
+TARGETS="ios-arm64 ios-sim-arm64 ios-static-arm64 ios-sim-static-arm64 android-arm64 android-x64 darwin-arm64 darwin-x64 darwin-static-arm64 darwin-static-x64 win32-x64 win32-arm64"
 if [[ " $TARGETS " != *" $TARGET "* || -z "$TARGET" ]]; then
   echo "usage: $0 <$(tr ' ' '|' <<<"$TARGETS")> [<archive>]" >&2
   exit 1
@@ -95,6 +102,23 @@ LIBRARY=(-L "$PACKAGE/lib" -lembedpdf)
 if [[ "$TARGET" == win32-* ]]; then
   PROGRAM="$PACKAGE/bin/epdf_run_target.exe"
   LIBRARY=("$PACKAGE/lib/embedpdf.dll.lib")
+fi
+# A static archive leaves the C++ library and the system frameworks to the
+# app's link (rule static-apple-targets).
+STATIC=""
+case "$TARGET" in
+  darwin-static-*)
+    STATIC=1
+    LIBRARY+=(-lc++ -framework AppKit -framework CoreFoundation -framework CoreGraphics)
+    ;;
+  ios-static-* | ios-sim-static-*)
+    STATIC=1
+    LIBRARY+=(-lc++ -framework CoreFoundation -framework CoreGraphics)
+    ;;
+esac
+# The XCFramework holds the shared libraries; a static archive has no slice.
+if [[ -n "$STATIC" ]]; then
+  XCFRAMEWORK_ZIP=""
 fi
 CFLAGS=(-std=c11 -O1 -Wall -I "$PACKAGE/include" "$PROGRAM_SOURCE"
   "${LIBRARY[@]}" -o "$PROGRAM")
@@ -156,10 +180,12 @@ run_ios() {
   if [[ -f "$XCFRAMEWORK_ZIP" ]]; then
     swift_program="$WORK/swift/epdf_run_target_swift"
     build_swift "$sdk" "$triple" "$swift_program"
+  elif [[ -n "$STATIC" ]]; then
+    echo "a static archive: no XCFramework slice"
   else
     echo "no $(basename "$XCFRAMEWORK_ZIP") in $ARTIFACT_DIR: the archive only"
   fi
-  if [[ "$TARGET" == ios-arm64 ]]; then
+  if [[ "$TARGET" == ios-arm64 || "$TARGET" == ios-static-arm64 ]]; then
     linked_only "run-target.sh runs nothing on an iOS device"
     return 0
   fi
@@ -281,8 +307,8 @@ run_macos() {
   local floor arch
   floor="$(archive_arg mac_deployment_target)"
   case "$TARGET" in
-    darwin-arm64) arch=arm64 ;;
-    darwin-x64) arch=x86_64 ;;
+    darwin-arm64 | darwin-static-arm64) arch=arm64 ;;
+    darwin-x64 | darwin-static-x64) arch=x86_64 ;;
   esac
   local triple="$arch-apple-macos$floor"
   # -fatal_warnings: the linker warns when the library needs a newer macOS
@@ -301,6 +327,8 @@ run_macos() {
       -Wl,-fatal_warnings -o "$app/epdf_run_target"
     echo "linked epdf_run_target for $triple against $(basename "$XCFRAMEWORK_ZIP")"
     programs+=("$app/epdf_run_target" "$app/epdf_run_target_swift")
+  elif [[ -n "$STATIC" ]]; then
+    echo "a static archive: no XCFramework slice"
   else
     echo "no $(basename "$XCFRAMEWORK_ZIP") in $ARTIFACT_DIR: the archive only"
   fi

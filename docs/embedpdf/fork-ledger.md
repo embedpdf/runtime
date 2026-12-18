@@ -679,6 +679,7 @@ fork, adopting Rust a project.
 ### mobile-targets
 **Rule.** The iOS and Android libraries (`ios-arm64`, `ios-sim-arm64`, `android-arm64`,
 `android-x64`) are shared libraries with Chromium's C++ library linked in, like the desktop ones.
+The static iOS targets follow rule static-apple-targets.
 They are built for iOS 17 and Android 10 (API level 29) and later, and each of those floors is set
 once, in `target-args.sh`. The Android libraries keep `//build`'s 16 KB page alignment and build
 on a Linux host only, as `//build` asserts. iOS builds with `use_blink=true` and applies
@@ -708,6 +709,37 @@ level (`android-x64`); both rows must run it (`EMBEDPDF_MUST_RUN`).
 **When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
 29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
 goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
+
+### static-apple-targets
+**Rule.** Beside the shared Apple libraries, four targets build the complete static library
+(`obj/libembedpdf.a`) for an app that links PDFium into its own binary: `ios-static-arm64`,
+`ios-sim-static-arm64`, `darwin-static-arm64` and `darwin-static-x64`. Each has its shared
+target's gn args and patches but two: `pdf_is_complete_lib` stays on, with
+`use_custom_libcxx=false`, and `shared-library.patch` isn't applied. The floors are the shared
+targets'. The archive leaves to the app's link what a shared library links in itself: the SDK's
+C++ library (`-lc++`), CoreFoundation and CoreGraphics, and AppKit on macOS. It carries no privacy
+manifest: the app's own gives the reasons for the required-reason APIs it calls, `fstat` and
+`stat` (rule required-reason-apis).
+**Why.** An app that compiles its own code and PDFium into one binary, such as a Swift package
+whose framework is built from Rust or C++ that calls the C API, can't take a shared library: it
+would ship a second binary and call across it. Chromium's C++ library lives in its own namespace
+(`std::__Cr`) as a separate target that `complete_static_lib` doesn't take into the archive:
+built with it, the archive leaves those symbols undefined, and no app can link it. Built with
+the SDK's, it needs only what every Apple app already has. `use_clang_modules` follows
+`use_custom_libcxx` in `build/config/c++/c++.gni`, so Chromium's libc++ modules go with it.
+**Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `package-target.sh`,
+`run-target.sh`; the `build` and `apple` jobs of `release-libpdfium.yml`.
+**Guarded by.** `tests/target-args.test.sh`: each static target's goldens differ from its shared
+target's in those two args. `run-target.sh` in the `apple` job: a C program linked against each
+archive at its floor with the SDK's libc++ and the frameworks, linker warnings fatal, and run in
+the iOS simulators and on the Mac runner (`darwin-static-x64` under Rosetta);
+`ios-static-arm64` is linked only. The writable globals are checked on the shared libraries,
+built from the same code: an archive holds objects the shared library's link drops, such as
+ICU's, and `check-globals.py` would count their globals too.
+**When upstream touches this.** A new framework or system library in the `pdfium` target's
+`frameworks` or `libs` on Apple goes into `run-target.sh`'s static link too. If `//build` turns
+Chromium's libc++ into something `complete_static_lib` takes in, the static targets can keep the
+default.
 
 ### wasm-exceptions
 **Rule.** `wasm32-eh` is `wasm32` built for WebAssembly's exception handling: the same gn args,
@@ -739,7 +771,8 @@ manifest that lists them. It publishes to no registry and holds no package for a
 registry (npm, NuGet, Maven, a Swift package): those are made where they are published, from the
 archives. Apple is the one exception in form: an app can't ship a bare dynamic library, so the
 release also holds `EmbedPDFRuntime.xcframework.zip`, made from the iOS and macOS archives without
-building again. At the zip's root is an XCFramework with a slice for iOS devices, one for the iOS
+building again. The static Apple archives (rule static-apple-targets) have no slice in it: an app
+links the archive itself. At the zip's root is an XCFramework with a slice for iOS devices, one for the iOS
 simulator and one for macOS: each a framework named `EmbedPDFRuntime` with every C header of
 `public/` in one module, an `Info.plist` at the archive's floor and a privacy manifest. The iOS
 slices are flat, with the install name `@rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime`; the

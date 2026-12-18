@@ -178,10 +178,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # The Apple targets build in two Mac rows of two targets each: `target`,
+        # The Apple targets build in four Mac rows of two targets each: `target`,
         # then `then`, one after the other in one checkout. GitHub cancels some
         # Mac jobs before they start, for want of a runner, so a run asks for
-        # three Mac jobs: these two and apple. The two targets of a row share a
+        # five Mac jobs: these four and apple (rerun-lost-jobs.yml runs a lost
+        # one again). A row builds two targets, so the static ones (rule
+        # static-apple-targets) have rows of their own. The two targets of a row share a
         # target OS, so the first target's dependency sync serves the second
         # (ensure-deps.sh), and apply-patches.sh takes every runtime patch off
         # before it applies a target's. The second target builds when the first
@@ -197,6 +199,8 @@ jobs:
           - { target: win32-x64,        runner: windows-2022 }
           - { target: win32-arm64,      runner: windows-2022 }
           - { target: ios-arm64,        runner: macos-15, then: ios-sim-arm64 }
+          - { target: darwin-static-arm64, runner: macos-15, then: darwin-static-x64 }
+          - { target: ios-static-arm64, runner: macos-15, then: ios-sim-static-arm64 }
           - { target: android-arm64,    runner: ubuntu-24.04 }
           - { target: android-x64,      runner: ubuntu-24.04 }
     env:
@@ -300,8 +304,10 @@ jobs:
         run: python3 scripts/embedpdf-runtime/check-globals.py out/embedpdf-runtime/linux-x64/libembedpdf.so
       # Apps run the phone libraries on several threads too. Android's packaged
       # library is stripped; lib.unstripped/ keeps the symbols.
+      # A static archive is checked as the shared library it is built like
+      # (rule static-apple-targets).
       - name: Check writable globals (iOS)
-        if: startsWith(matrix.target, 'ios-')
+        if: startsWith(matrix.target, 'ios-') && !contains(matrix.target, '-static-')
         shell: bash
         run: python3 scripts/embedpdf-runtime/check-globals.py "out/embedpdf-runtime/${{ matrix.target }}/libembedpdf.dylib"
       - name: Check writable globals (Android)
@@ -326,7 +332,7 @@ jobs:
         run: scripts/embedpdf-runtime/build-target.sh "${{ matrix.then }}"
       - name: Check writable globals (iOS, ${{ matrix.then || 'the second target' }})
         id: globals-then
-        if: ${{ !cancelled() && steps.build-then.outcome == 'success' && startsWith(matrix.then, 'ios-') }}
+        if: ${{ !cancelled() && steps.build-then.outcome == 'success' && startsWith(matrix.then, 'ios-') && !contains(matrix.then, '-static-') }}
         shell: bash
         run: python3 scripts/embedpdf-runtime/check-globals.py "out/embedpdf-runtime/${{ matrix.then }}/libembedpdf.dylib"
       - name: Package ${{ matrix.then || 'the second target (Mac rows)' }}
@@ -355,7 +361,9 @@ jobs:
   # EMBEDPDF_BOOT_TIMEOUT to boot), each other row under 20 seconds. A re-run
   # packages, uploads and runs every row again; its zip has other bytes, and
   # the release hashes the zip it publishes (write-manifest.sh). The release
-  # publishes the XCFramework.
+  # publishes the XCFramework. The four static archives (rule
+  # static-apple-targets) run last, without the XCFramework, which holds no
+  # static library: ios-static-arm64 is linked only, the other three must run.
   apple:
     name: Package XCFramework and run Apple targets
     needs: [upstream-gate, build]
@@ -369,7 +377,7 @@ jobs:
           ref: ${{ needs.upstream-gate.outputs.sha }}
       - uses: actions/download-artifact@v7
         with:
-          pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64,darwin-arm64,darwin-x64}
+          pattern: libembedpdf-runtime-{ios-arm64,ios-sim-arm64,darwin-arm64,darwin-x64,ios-static-arm64,ios-sim-static-arm64,darwin-static-arm64,darwin-static-x64}
           merge-multiple: true
           path: out/embedpdf-runtime-artifacts
       - name: Select Xcode
@@ -413,6 +421,34 @@ jobs:
         env:
           EMBEDPDF_MUST_RUN: 1
         run: scripts/embedpdf-runtime/run-target.sh "darwin-x64"
+      - name: Run ios-static-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 0
+        run: scripts/embedpdf-runtime/run-target.sh "ios-static-arm64"
+      - name: Run ios-sim-static-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 25
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "ios-sim-static-arm64"
+      - name: Run darwin-static-arm64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "darwin-static-arm64"
+      - name: Run darwin-static-x64
+        if: ${{ !cancelled() && steps.package.outcome != 'skipped' }}
+        timeout-minutes: 5
+        shell: bash
+        env:
+          EMBEDPDF_MUST_RUN: 1
+        run: scripts/embedpdf-runtime/run-target.sh "darwin-static-x64"
 
   # Uses each uploaded Android and Windows archive as an app would
   # (run-target.sh): in an Android emulator at the archive's API level, and on

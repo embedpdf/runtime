@@ -44,14 +44,22 @@ case "$TARGET" in
       EXTRA_ARGS+=$'\nuse_system_xcode=true'
     fi
     ;;
-  darwin-arm64 | darwin-x64)
+  darwin-arm64 | darwin-x64 | darwin-static-arm64 | darwin-static-x64)
     # mac_deployment_target is also //build's default: stated here, the floor
     # is ours, and the archive's args.gn names it for package-xcframework.sh
     # and run-target.sh.
     GN_TARGET_OS="mac"
-    GN_TARGET_CPU="${TARGET#darwin-}"
+    GN_TARGET_CPU="${TARGET##*-}"
     PDF_IS_COMPLETE_LIB=false
     EXTRA_ARGS=$'\nmac_deployment_target="'"$MAC_DEPLOYMENT_TARGET"'"'
+    # The static targets (rule static-apple-targets): the complete static
+    # library, built against the SDK's C++ library, which the app links.
+    # Chromium's lives in its own namespace (std::__Cr) and stays out of the
+    # archive, which no app could then link.
+    if [[ "$TARGET" == *-static-* ]]; then
+      PDF_IS_COMPLETE_LIB=true
+      EXTRA_ARGS+=$'\nuse_custom_libcxx=false'
+    fi
     ;;
   linux-x64)
     GN_TARGET_OS="linux"
@@ -87,9 +95,10 @@ case "$TARGET" in
     GN_TARGET_CPU="arm64"
     PDF_IS_COMPLETE_LIB=false
     ;;
-  ios-arm64 | ios-sim-arm64)
+  ios-arm64 | ios-sim-arm64 | ios-static-arm64 | ios-sim-static-arm64)
     # A shared library, like the desktop targets: Chromium's C++ library is
-    # linked in, and only the C API is exported (rule runtime-exports).
+    # linked in, and only the C API is exported (rule runtime-exports). The
+    # static targets differ at the end.
     GN_TARGET_OS="ios"
     GN_TARGET_CPU="arm64"
     PDF_IS_COMPLETE_LIB=false
@@ -102,6 +111,11 @@ case "$TARGET" in
     # The library is the same without it (docs/embedpdf/fork-ledger.md, rule
     # mobile-targets). No signing: an app signs the library when it embeds it.
     EXTRA_ARGS=$'\ntarget_environment="'"$IOS_ENVIRONMENT"$'"\nios_deployment_target="'"$IOS_DEPLOYMENT_TARGET"$'"\nios_enable_code_signing=false\nuse_blink=true'
+    # The static targets: as for darwin-static-* above.
+    if [[ "$TARGET" == *-static-* ]]; then
+      PDF_IS_COMPLETE_LIB=true
+      EXTRA_ARGS+=$'\nuse_custom_libcxx=false'
+    fi
     ;;
   android-arm64 | android-x64)
     # A shared library, like the desktop targets: Chromium's C++ library is

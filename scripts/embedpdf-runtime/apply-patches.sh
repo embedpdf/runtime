@@ -91,11 +91,17 @@ case "$TARGET" in
     copy_patch_file "$PATCH_DIR/musl/toolchain.gn" "$SOURCE_DIR/build/toolchain/linux/musl/BUILD.gn"
     ;;
   darwin-*)
-    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    # A static target takes its shared target's patches, except
+    # shared-library.patch (rule static-apple-targets).
+    if [[ "$TARGET" != *-static-* ]]; then
+      apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    fi
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
     ;;
   ios-*)
-    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    if [[ "$TARGET" != *-static-* ]]; then
+      apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    fi
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
     # After mac/build.patch, which it is made against (rule mobile-targets).
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/ios/build.patch"
