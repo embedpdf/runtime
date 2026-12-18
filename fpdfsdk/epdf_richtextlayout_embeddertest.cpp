@@ -605,3 +605,60 @@ TEST_F(EPDFRichTextLayoutEmbedderTest, FieldMatchesCpvt) {
     }
   }
 }
+
+// A character costs the same to lay out whatever the length of its text: a
+// line looks at its own glyphs, not at every glyph of the text. 40,000
+// characters, in a field and in a box of rich text, read in one direction
+// and in two (an item for each word), come out in lines that fit, with every
+// letter drawn once.
+TEST_F(EPDFRichTextLayoutEmbedderTest, ALineLooksAtItsOwnGlyphs) {
+  constexpr size_t kLength = 40000;
+  constexpr float kWidth = 200.0f;
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(doc_.get());
+  RetainPtr<CPDF_Font> helvetica = CPDF_Font::GetStockFont(doc, "Helvetica");
+  ASSERT_TRUE(helvetica);
+
+  // How many times |lines| draw |letter|.
+  auto drawn = [](const std::vector<Line>& lines, wchar_t letter) {
+    size_t count = 0;
+    for (const Line& line : lines) {
+      for (const GlyphRun& run : line.runs) {
+        for (size_t i = 0; i < run.text.GetLength(); ++i) {
+          count += run.text[i] == letter ? 1 : 0;
+        }
+      }
+    }
+    return count;
+  };
+  auto check = [&](const std::vector<Line>& lines, size_t letters) {
+    EXPECT_GT(lines.size(), 500u);
+    for (const Line& line : lines) {
+      ASSERT_LE(line.width, kWidth + 0.01f);
+    }
+    EXPECT_EQ(letters, drawn(lines, L'a'));
+  };
+
+  for (const wchar_t* words :
+       {L"lorem ipsum dolor sit amet, ", L"ab \x05D0\x05D1 "}) {
+    SCOPED_TRACE(WideString(words).ToUTF8().c_str());
+    WideString text;
+    size_t letters = 0;
+    while (text.GetLength() < kLength) {
+      text += words;
+      ++letters;  // each has one "a"
+    }
+
+    CPDF_AnnotFontMap map(doc, helvetica, "F",
+                          /*allow_registered_fallbacks=*/true);
+    CPDF_RichTextLayout::Field field;
+    field.text = text;
+    field.face_entry = 0;
+    field.size = kSize;
+    field.multiline = true;
+    CPDF_RichTextLayout layout(&map, {});
+    check(layout.ArrangeField(field, CFX_FloatRect(0, 0, kWidth, 300)).lines,
+          letters);
+
+    check(Arrange(text, /*rtl=*/false, kWidth), letters);
+  }
+}

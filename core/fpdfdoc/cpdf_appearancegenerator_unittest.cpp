@@ -4,6 +4,7 @@
 #include "core/fpdfdoc/cpdf_appearancegenerator.h"
 
 #include <functional>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -843,4 +844,33 @@ TEST_F(CPDFGenerateAPTest, GenerateEphemeralInkAPDoesNotInflateAnnotRect) {
   EXPECT_EQ(CFX_FloatRect(-1, -1, 11, 11),
             generated->normal_stream->GetDict()->GetRectFor("BBox"));
   EXPECT_FALSE(annot_dict->KeyExist(pdfium::annotation::kAP));
+}
+
+// A /MaxLen below one is no limit and no comb: the field draws what it draws
+// with no /MaxLen at all.
+TEST_F(CPDFGenerateAPTest, AMaxLenBelowOneIsNoLimit) {
+  auto draw = [](uint32_t flags, std::optional<int> max_len) {
+    return DrawBorderedKind(
+        BorderedKind::kTextField, [&](CPDF_Dictionary* field) {
+          field->SetNewFor<CPDF_Number>(pdfium::form_fields::kFf,
+                                        static_cast<int>(flags));
+          if (max_len.has_value()) {
+            field->SetNewFor<CPDF_Number>("MaxLen", max_len.value());
+          }
+        });
+  };
+  for (uint32_t flags : {uint32_t{0}, pdfium::form_flags::kTextComb}) {
+    SCOPED_TRACE(flags);
+    const ByteString unlimited = draw(flags, std::nullopt);
+    ASSERT_FALSE(unlimited.IsEmpty());
+    for (int max_len : {0, -1, -5, std::numeric_limits<int>::min()}) {
+      SCOPED_TRACE(max_len);
+      EXPECT_EQ(unlimited, draw(flags, max_len));
+    }
+    // A limit under the text's length is read: the comb spreads the text, the
+    // plain field cuts it.
+    EXPECT_NE(unlimited, draw(flags, 3));
+    // The largest limit draws the whole text.
+    EXPECT_FALSE(draw(flags, std::numeric_limits<int>::max()).IsEmpty());
+  }
 }

@@ -15,11 +15,13 @@
 #include "core/fpdfdoc/cpdf_annotfontmap.h"
 #include "core/fpdfdoc/cpvt_section.h"
 #include "core/fxcrt/cfx_bidiparagraph.h"
+#include "core/fxcrt/check.h"
 #include "core/fxcrt/code_point_view.h"
 #include "core/fxcrt/fx_linebreak.h"
 #include "core/fxcrt/fx_system.h"
 #include "core/fxcrt/fx_unicode.h"
 #include "core/fxcrt/numerics/safe_conversions.h"
+#include "core/fxcrt/span.h"
 #include "core/fxcrt/utf16.h"
 #include "core/fxge/cfx_face.h"
 #include "core/fxge/cfx_font.h"
@@ -195,6 +197,7 @@ struct Item {
   float descent = 0;
   bool degraded = false;
   bool needs_actual_text = false;
+  bool narrows = false;  // some glyph's advance is below zero
 };
 
 struct Segment {
@@ -205,6 +208,7 @@ struct Segment {
   std::vector<Item> items;
   int break_style = 0;  // the style at the hard break, for an empty line
   bool ends_with_hard_break = false;
+  bool narrows = false;  // some item's does (Item::narrows)
 };
 
 }  // namespace
@@ -384,6 +388,7 @@ struct CPDF_RichTextLayout::Impl {
              const WideString& text,
              const ResolvedStyle& resolved) {
     item->glyphs.clear();
+    item->narrows = false;
     const CPDF_AnnotFontMap::RichFace& face = FaceOf(item->entry);
     const float size = resolved.drawn_size;
     const float scale_x = resolved.style.horz_scale;
@@ -410,12 +415,14 @@ struct CPDF_RichTextLayout::Impl {
         const int width =
             face.pdf_font && code ? face.pdf_font->GetCharWidth(code) : 0;
         glyph.x_advance = (Scaled(width, size) + letter_spacing) * scale_x;
+        item->narrows = item->narrows || glyph.x_advance < 0;
         item->glyphs.push_back(glyph);
       }
       if (item->rtl) {
         std::reverse(item->glyphs.begin(), item->glyphs.end());
       }
       item->needs_actual_text = item->rtl;
+      DCHECK(ClustersInOrder(*item));
       return;
     }
 
@@ -486,8 +493,10 @@ struct CPDF_RichTextLayout::Impl {
       glyph.y_offset = positions[i].y_offset * unit;
       glyph.unsafe_to_break = (hb_glyph_info_get_glyph_flags(&infos[i]) &
                                HB_GLYPH_FLAG_UNSAFE_TO_BREAK) != 0;
+      item->narrows = item->narrows || glyph.x_advance < 0;
       item->glyphs.push_back(glyph);
     }
+    DCHECK(ClustersInOrder(*item));
 
     // C note §1.4: the glyphs reproduce the text only when every cluster is
     // one glyph for one scalar, in logical order, within the BMP.
@@ -508,13 +517,68 @@ struct CPDF_RichTextLayout::Impl {
     }
   }
 
+  // Whether |item|'s clusters are in order: rising, or falling when it was
+  // shaped right to left. Shape() leaves them so, and GlyphsIn() counts on
+  // it.
+  static bool ClustersInOrder(const Item& item) {
+    return std::is_sorted(item.glyphs.begin(), item.glyphs.end(),
+                          [&item](const ShapedGlyph& a, const ShapedGlyph& b) {
+                            return item.rtl ? a.cluster > b.cluster
+                                            : a.cluster < b.cluster;
+                          });
+  }
+
+  // The glyphs of |item| whose clusters lie in [begin, end), in the item's
+  // order: one stretch of its glyphs (ClustersInOrder()), found without a
+  // look at the others.
+  static pdfium::span<const ShapedGlyph> GlyphsIn(const Item& item,
+                                                  size_t begin,
+                                                  size_t end) {
+    if (begin >= end) {
+      return {};
+    }
+    // The first glyph at or past character |pos|, in the order shaped.
+    auto reaching = [&item](size_t pos) {
+      return std::partition_point(item.glyphs.begin(), item.glyphs.end(),
+                                  [&item, pos](const ShapedGlyph& glyph) {
+                                    return item.rtl ? glyph.cluster >= pos
+                                                    : glyph.cluster < pos;
+                                  });
+    };
+    const auto first = reaching(item.rtl ? end : begin);
+    const auto last = reaching(item.rtl ? begin : end);
+    return pdfium::span<const ShapedGlyph>(item.glyphs)
+        .subspan(static_cast<size_t>(first - item.glyphs.begin()),
+                 static_cast<size_t>(last - first));
+  }
+
+  // The items of |segment| that reach into [begin, end). Items follow one
+  // another in the order of the text.
+  static pdfium::span<const Item> ItemsIn(const Segment& segment,
+                                          size_t begin,
+                                          size_t end) {
+    const auto first = std::partition_point(
+        segment.items.begin(), segment.items.end(),
+        [begin](const Item& item) { return item.end <= begin; });
+    const auto last = std::partition_point(
+        first, segment.items.end(),
+        [end](const Item& item) { return item.begin < end; });
+    return pdfium::span<const Item>(segment.items)
+        .subspan(static_cast<size_t>(first - segment.items.begin()),
+                 static_cast<size_t>(last - first));
+  }
+
+  // The item holding character |pos| of |segment|, or null.
+  static const Item* ItemAt(const Segment& segment, size_t pos) {
+    const pdfium::span<const Item> items = ItemsIn(segment, pos, pos + 1);
+    return items.empty() ? nullptr : &items.front();
+  }
+
   // Width of the glyphs of |item| whose clusters lie in [begin, end).
   static float WidthOf(const Item& item, size_t begin, size_t end) {
     float width = 0;
-    for (const ShapedGlyph& glyph : item.glyphs) {
-      if (glyph.cluster >= begin && glyph.cluster < end) {
-        width += glyph.x_advance;
-      }
+    for (const ShapedGlyph& glyph : GlyphsIn(item, begin, end)) {
+      width += glyph.x_advance;
     }
     return width;
   }
@@ -522,10 +586,7 @@ struct CPDF_RichTextLayout::Impl {
   // Width of the segment's text in [begin, end).
   static float RangeWidth(const Segment& segment, size_t begin, size_t end) {
     float width = 0;
-    for (const Item& item : segment.items) {
-      if (item.end <= begin || item.begin >= end) {
-        continue;
-      }
+    for (const Item& item : ItemsIn(segment, begin, end)) {
       width +=
           WidthOf(item, std::max(begin, item.begin), std::min(end, item.end));
     }
@@ -541,25 +602,96 @@ struct CPDF_RichTextLayout::Impl {
     return end;
   }
 
-  static float InkWidth(const Segment& segment, size_t begin, size_t end) {
-    return RangeWidth(segment, begin, InkEnd(segment, begin, end));
+  // Whether the ink of [begin, end) is no wider than |limit|: RangeWidth()
+  // of it, counted only as far as the answer needs. Where no advance is
+  // below zero the width only grows, so one past |limit| is the answer, and
+  // a text that does not fit costs a look at the glyphs up to there, not at
+  // all of them.
+  static bool InkFits(const Segment& segment,
+                      size_t begin,
+                      size_t end,
+                      float limit) {
+    end = InkEnd(segment, begin, end);
+    float width = 0;
+    for (const Item& item : ItemsIn(segment, begin, end)) {
+      float item_width = 0;
+      for (const ShapedGlyph& glyph : GlyphsIn(
+               item, std::max(begin, item.begin), std::min(end, item.end))) {
+        item_width += glyph.x_advance;
+        if (!segment.narrows && width + item_width > limit) {
+          return false;
+        }
+      }
+      width += item_width;
+    }
+    return width <= limit;
   }
 
-  static bool IsClusterBoundary(const Segment& segment, size_t pos) {
-    for (const Item& item : segment.items) {
-      if (pos == item.begin || pos == item.end) {
-        return true;
+  // How many of |ends|, from the first on, the ink of [begin, end) fits
+  // |limit| at. A longer text is taken to have no less ink, so the ends
+  // that fit come first, and the last of them is found in a few looks: the
+  // step doubles until an end does not fit, then halves.
+  static size_t CountFitting(const Segment& segment,
+                             size_t begin,
+                             pdfium::span<const size_t> ends,
+                             float limit) {
+    size_t fitting = 0;            // ends[0, fitting) fit
+    size_t failing = ends.size();  // ends[failing], when there is one, doesn't
+    for (size_t step = 1; fitting < failing; step *= 2) {
+      const size_t probe = std::min(failing, fitting + step) - 1;
+      if (!InkFits(segment, begin, ends[probe], limit)) {
+        failing = probe;
+        break;
       }
-      if (pos > item.begin && pos < item.end) {
-        for (const ShapedGlyph& glyph : item.glyphs) {
-          if (glyph.cluster == pos) {
-            return true;
-          }
-        }
-        return false;
+      fitting = probe + 1;
+    }
+    while (fitting < failing) {
+      const size_t probe = fitting + (failing - fitting) / 2;
+      if (InkFits(segment, begin, ends[probe], limit)) {
+        fitting = probe + 1;
+      } else {
+        failing = probe;
       }
     }
-    return true;
+    return fitting;
+  }
+
+  // Whether a line may end before character |pos|: at an item's edge, or
+  // where a cluster of its item starts.
+  static bool IsClusterBoundary(const Segment& segment, size_t pos) {
+    const Item* item = ItemAt(segment, pos);
+    return !item || pos == item->begin ||
+           !GlyphsIn(*item, pos, pos + 1).empty();
+  }
+
+  // The last of |ends| that is a cluster boundary; 0 when none is.
+  static size_t LastBoundary(const Segment& segment,
+                             pdfium::span<const size_t> ends) {
+    for (size_t i = ends.size(); i > 0; --i) {
+      if (IsClusterBoundary(segment, ends[i - 1])) {
+        return ends[i - 1];
+      }
+    }
+    return 0;
+  }
+
+  // The places in (0, length) that |marks| marks, in order.
+  static std::vector<size_t> MarkedPlaces(const std::vector<bool>& marks) {
+    std::vector<size_t> places;
+    for (size_t i = 1; i < marks.size(); ++i) {
+      if (marks[i]) {
+        places.push_back(i);
+      }
+    }
+    return places;
+  }
+
+  // Those of |places| (in order) that come after |pos|.
+  static pdfium::span<const size_t> After(const std::vector<size_t>& places,
+                                          size_t pos) {
+    const auto first = std::upper_bound(places.begin(), places.end(), pos);
+    return pdfium::span<const size_t>(places).subspan(
+        static_cast<size_t>(first - places.begin()));
   }
 
   // Splits the item containing |pos| there and re-shapes both halves, so a
@@ -578,6 +710,7 @@ struct CPDF_RichTextLayout::Impl {
       item.end = pos;
       Shape(&item, segment->text, styles[item.style_index]);
       Shape(&second, segment->text, styles[second.style_index]);
+      segment->narrows = segment->narrows || item.narrows || second.narrows;
       segment->items.insert(segment->items.begin() + i + 1, std::move(second));
       return;
     }
@@ -592,6 +725,7 @@ struct CPDF_RichTextLayout::Impl {
     const WideString& text = segment->text;
     const size_t length = text.GetLength();
     segment->items.clear();
+    segment->narrows = false;
     segment->bidi.emplace(text, rtl);
     if (length == 0) {
       return;
@@ -664,6 +798,7 @@ struct CPDF_RichTextLayout::Impl {
     }
     for (Item& item : segment->items) {
       Shape(&item, text, styles[item.style_index]);
+      segment->narrows = segment->narrows || item.narrows;
       if (item.degraded) {
         degraded = true;
       }
@@ -693,13 +828,11 @@ struct CPDF_RichTextLayout::Impl {
     run.descent = item.descent;
     run.needs_actual_text = item.needs_actual_text;
     run.degraded = item.degraded;
-    for (const ShapedGlyph& glyph : item.glyphs) {
-      if (glyph.cluster >= begin && glyph.cluster < end) {
-        ShapedGlyph copy = glyph;
-        copy.cluster -= pdfium::checked_cast<uint32_t>(begin);
-        run.glyphs.push_back(copy);
-        run.width += glyph.x_advance;
-      }
+    for (const ShapedGlyph& glyph : GlyphsIn(item, begin, end)) {
+      ShapedGlyph copy = glyph;
+      copy.cluster -= pdfium::checked_cast<uint32_t>(begin);
+      run.glyphs.push_back(copy);
+      run.width += glyph.x_advance;
     }
     return run;
   }
@@ -716,7 +849,7 @@ struct CPDF_RichTextLayout::Impl {
     const std::vector<uint8_t> levels = segment.bidi->LineLevels(begin, end);
     std::vector<GlyphRun> runs;
     std::vector<uint8_t> run_levels;
-    for (const Item& item : segment.items) {
+    for (const Item& item : ItemsIn(segment, begin, end)) {
       const size_t item_end = std::min(end, item.end);
       for (size_t run_begin = std::max(begin, item.begin);
            run_begin < item_end;) {
@@ -926,8 +1059,16 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::Arrange(
       for (Segment& segment : segments) {
         impl.Itemize(&segment, rtl, styles);
         const size_t length = segment.text.GetLength();
-        const std::vector<bool> opportunities =
-            BreakOpportunities(segment.text);
+        // Where a line may end: at each break opportunity, and at the
+        // segment's end.
+        std::vector<size_t> line_ends =
+            Impl::MarkedPlaces(BreakOpportunities(segment.text));
+        if (length > 0) {
+          line_ends.push_back(length);
+        }
+        // Where a word wider than the line may break: at each grapheme.
+        // Listed when the first such word is met.
+        std::optional<std::vector<size_t>> grapheme_ends;
 
         size_t pos = 0;
         bool emitted = false;
@@ -936,41 +1077,32 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::Arrange(
           const float avail =
               std::max(0.0f, area_width - margin_left - margin_right - indent);
 
-          // The furthest opportunity whose ink fits.
+          // The line takes all that is left when its ink fits; if not, it
+          // ends at the furthest opportunity whose ink fits.
+          const float limit = avail + kEpsilon;
           size_t best = length;
-          bool fits_whole =
-              Impl::InkWidth(segment, pos, length) <= avail + kEpsilon;
-          if (!fits_whole) {
-            best = 0;
-            for (size_t i = pos + 1; i < length; ++i) {
-              if (!opportunities[i] || !Impl::IsClusterBoundary(segment, i)) {
-                continue;
-              }
-              if (Impl::InkWidth(segment, pos, i) <= avail + kEpsilon) {
-                best = i;
-              } else {
-                break;
-              }
-            }
+          const pdfium::span<const size_t> ends = Impl::After(line_ends, pos);
+          const size_t fitting = Impl::CountFitting(segment, pos, ends, limit);
+          if (fitting < ends.size()) {
+            best = Impl::LastBoundary(segment, ends.first(fitting));
             if (best == 0) {
               // A word wider than the line breaks inside itself, at a
-              // grapheme that is also a cluster boundary (Acrobat does).
-              const std::vector<bool> graphemes = GraphemeStarts(segment.text);
-              size_t fallback = 0;
-              for (size_t i = pos + 1; i < length; ++i) {
-                if (!graphemes[i] || !Impl::IsClusterBoundary(segment, i)) {
-                  continue;
-                }
-                if (Impl::InkWidth(segment, pos, i) <= avail + kEpsilon) {
-                  fallback = i;
-                } else {
-                  break;
-                }
+              // grapheme that is also a cluster boundary (Acrobat does):
+              // the furthest that fits, or the first when none does.
+              if (!grapheme_ends) {
+                grapheme_ends =
+                    Impl::MarkedPlaces(GraphemeStarts(segment.text));
               }
+              const pdfium::span<const size_t> breaks =
+                  Impl::After(*grapheme_ends, pos);
+              const size_t fitting_breaks =
+                  Impl::CountFitting(segment, pos, breaks, limit);
+              size_t fallback =
+                  Impl::LastBoundary(segment, breaks.first(fitting_breaks));
               if (fallback == 0) {
-                for (size_t i = pos + 1; i < length; ++i) {
-                  if (graphemes[i] && Impl::IsClusterBoundary(segment, i)) {
-                    fallback = i;
+                for (size_t place : breaks) {
+                  if (Impl::IsClusterBoundary(segment, place)) {
+                    fallback = place;
                     break;
                   }
                 }
@@ -1457,13 +1589,10 @@ CPDF_RichTextLayout::Result CPDF_RichTextLayout::ArrangeField(
         unit.end = end;
         unit.width = Impl::RangeWidth(segment, begin, end);
         unit.code = BreakCodeOf(segment.text[begin]);
-        for (const Item& item : segment.items) {
-          if (begin >= item.begin && begin < item.end) {
-            const auto [ascent, descent] = metrics_of(item.entry);
-            unit.ascent = ascent * size * 0.001f;
-            unit.descent = descent * size * 0.001f;
-            break;
-          }
+        if (const Item* item = Impl::ItemAt(segment, begin)) {
+          const auto [ascent, descent] = metrics_of(item->entry);
+          unit.ascent = ascent * size * 0.001f;
+          unit.descent = descent * size * 0.001f;
         }
         sections[s].units.push_back(unit);
         begin = end;
