@@ -26,7 +26,10 @@ if [[ -z "$TARGET" ]]; then
 fi
 
 case "$TARGET" in
-  wasm32)
+  wasm32 | wasm32-eh)
+    # wasm32-eh's exception handling is in its emscripten config
+    # (patches/embedpdf-runtime/wasm/config-eh.gn, rule wasm-exceptions), not
+    # in its gn args: they are wasm32's.
     GN_TARGET_OS="emscripten"
     GN_TARGET_CPU="wasm"
     # No libyuv: emsdk 3.1.72's clang crashes on its WASM SIMD rows
@@ -118,7 +121,7 @@ esac
 # EmbedPDF: enable per-thread PDFium globals for the native server targets so
 # the server worker pool can render in parallel in-process. wasm stays off
 # (each instance already isolates globals via its own linear memory).
-if [[ "$TARGET" != "wasm32" ]]; then
+if [[ "$TARGET" != wasm32* ]]; then
   EMBEDPDF_TLS_GLOBALS=true
 fi
 

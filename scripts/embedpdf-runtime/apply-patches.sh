@@ -80,6 +80,11 @@ case "$TARGET" in
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/wasm/build.patch"
     copy_patch_file "$PATCH_DIR/wasm/config.gn" "$SOURCE_DIR/build/config/wasm/BUILD.gn"
     ;;
+  wasm32-eh)
+    # wasm32's, with the emscripten config of rule wasm-exceptions.
+    apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/wasm/build.patch"
+    copy_patch_file "$PATCH_DIR/wasm/config-eh.gn" "$SOURCE_DIR/build/config/wasm/BUILD.gn"
+    ;;
   linuxmusl-*)
     apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/musl/pdfium.patch"
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/musl/build.patch"

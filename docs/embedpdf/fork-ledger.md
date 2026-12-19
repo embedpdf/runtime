@@ -709,6 +709,29 @@ level (`android-x64`); both rows must run it (`EMBEDPDF_MUST_RUN`).
 29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
 goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
 
+### wasm-exceptions
+**Rule.** `wasm32-eh` is `wasm32` built for WebAssembly's exception handling: the same gn args,
+with `patches/embedpdf-runtime/wasm/config-eh.gn` in place of `wasm/config.gn`, which compiles
+with `-fwasm-exceptions` and `-sSUPPORT_LONGJMP=wasm`. It builds with emsdk 4.0.0; `wasm32` stays
+on 3.1.72. Each wasm target's emsdk is set once, in `emsdk-version.sh`: `build-target.sh` refuses a
+wasm build on another one, the release workflow installs it, and the archive's
+`BUILD-METADATA.json` names it (`emsdkVersion`).
+**Why.** A program whose own code uses WebAssembly exceptions links with `-fwasm-exceptions`.
+Rust's standard library for `wasm32-unknown-emscripten` is one: it imports `__cpp_exception` as a
+WebAssembly tag. `wasm32` builds PDFium's `setjmp`/`longjmp` (libpng's and libjpeg's error
+handling) on emscripten's JavaScript emulation, `SUPPORT_LONGJMP=emscripten`, which em++ refuses
+with `-fwasm-exceptions` (`SUPPORT_LONGJMP=emscripten is not compatible with -fwasm-exceptions`);
+with `SUPPORT_LONGJMP=wasm` the link stops on `emscripten_longjmp`. Built with
+`SUPPORT_LONGJMP=wasm`, PDFium and the program use one mechanism. The archive's objects are in
+the legacy encoding, which emsdk 4.0.0 emits; the program's link picks the encoding it ships, and
+`-sWASM_LEGACY_EXCEPTIONS=0` there translates to the standard one (`try_table`, `exnref`).
+`wasm32` is unchanged for every program that links it today.
+**Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `unapply-patches.sh`,
+`emsdk-version.sh`, `build-target.sh`, `package-target.sh`, `patches/embedpdf-runtime/wasm/`.
+**Guarded by.** `tests/target-args.test.sh`: `wasm32-eh`'s goldens equal `wasm32`'s.
+`tests/emsdk-version.test.sh`. `release-libpdfium.yml` builds `wasm32-eh` with its emsdk.
+**When upstream touches this.** A change to `wasm/config.gn` goes into `config-eh.gn` too.
+
 ### release-contents
 **Rule.** A release holds, for each target, the one library as every package for that platform
 ships it, with its headers, licences and build arguments (`package-target.sh`'s archive), and a
