@@ -46,6 +46,28 @@ remove_copied_file() {
   rmdir "$(dirname "$dst")" 2>/dev/null || true
 }
 
+# build/config/wasm/BUILD.gn is a copy of wasm/config.gn (wasm32) or
+# wasm/config-eh.gn (wasm32-eh), whichever target was built last. Either is
+# removed; a file that matches neither has local changes and is kept.
+remove_copied_wasm_config() {
+  local dst="$SOURCE_DIR/build/config/wasm/BUILD.gn"
+  local src
+
+  if [[ ! -f "$dst" ]]; then
+    return
+  fi
+
+  for src in "$PATCH_DIR/wasm/config.gn" "$PATCH_DIR/wasm/config-eh.gn"; do
+    if [[ -f "$src" ]] && cmp -s "$src" "$dst"; then
+      remove_copied_file "$src" "$dst"
+      return
+    fi
+  done
+
+  echo "Refusing to remove copied patch output with local changes: $dst" >&2
+  exit 1
+}
+
 remove_patch_backup() {
   local path="$1"
 
@@ -57,7 +79,7 @@ remove_patch_backup() {
 
 # Remove copied files before reversing patches so their parent directories can
 # disappear cleanly if they were introduced only by the runtime patch set.
-remove_copied_file "$PATCH_DIR/wasm/config.gn" "$SOURCE_DIR/build/config/wasm/BUILD.gn"
+remove_copied_wasm_config
 remove_copied_file "$PATCH_DIR/musl/toolchain.gn" "$SOURCE_DIR/build/toolchain/linux/musl/BUILD.gn"
 remove_copied_file "$PATCH_DIR/win/resources.rc" "$SOURCE_DIR/resources.rc"
 

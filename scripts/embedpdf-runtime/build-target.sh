@@ -17,6 +17,10 @@ GN_ARGS="$("$SOURCE_DIR/scripts/embedpdf-runtime/target-args.sh" "$TARGET")"
 GN_TARGET_OS="$(sed -n 's/^target_os="\(.*\)"$/\1/p' <<<"$GN_ARGS")"
 GN_TARGET_CPU="$(sed -n 's/^target_cpu="\(.*\)"$/\1/p' <<<"$GN_ARGS")"
 
+# A wasm target builds with its own emsdk (emsdk-version.sh): stop before the
+# sync if another one is active.
+"$SOURCE_DIR/scripts/embedpdf-runtime/emsdk-version.sh" --check "$TARGET"
+
 PDF_RUNTIME_TARGET_OS_LIST="${PDF_RUNTIME_TARGET_OS_LIST:-$GN_TARGET_OS}" \
   "$SOURCE_DIR/scripts/embedpdf-runtime/ensure-deps.sh"
 

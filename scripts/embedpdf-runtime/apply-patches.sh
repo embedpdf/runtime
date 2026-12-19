@@ -80,17 +80,28 @@ case "$TARGET" in
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/wasm/build.patch"
     copy_patch_file "$PATCH_DIR/wasm/config.gn" "$SOURCE_DIR/build/config/wasm/BUILD.gn"
     ;;
+  wasm32-eh)
+    # wasm32's, with the emscripten config of rule wasm-exceptions.
+    apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/wasm/build.patch"
+    copy_patch_file "$PATCH_DIR/wasm/config-eh.gn" "$SOURCE_DIR/build/config/wasm/BUILD.gn"
+    ;;
   linuxmusl-*)
     apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/musl/pdfium.patch"
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/musl/build.patch"
     copy_patch_file "$PATCH_DIR/musl/toolchain.gn" "$SOURCE_DIR/build/toolchain/linux/musl/BUILD.gn"
     ;;
   darwin-*)
-    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    # A static target takes its shared target's patches, except
+    # shared-library.patch (rule static-apple-targets).
+    if [[ "$TARGET" != *-static-* ]]; then
+      apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    fi
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
     ;;
   ios-*)
-    apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    if [[ "$TARGET" != *-static-* ]]; then
+      apply_patch_file "$SOURCE_DIR" "$PATCH_DIR/shared-library.patch"
+    fi
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/mac/build.patch"
     # After mac/build.patch, which it is made against (rule mobile-targets).
     apply_patch_file "$SOURCE_DIR/build" "$PATCH_DIR/ios/build.patch"

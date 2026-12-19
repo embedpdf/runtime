@@ -26,6 +26,11 @@ case "$TARGET" in
     DLL_SOURCE="$OUT/embedpdf.dll"
     DLL_DEST="$STAGING/bin/embedpdf.dll"
     ;;
+  # The complete static library (rule static-apple-targets).
+  darwin-static-* | ios-static-* | ios-sim-static-*)
+    LIB_SOURCE="$OUT/obj/libembedpdf.a"
+    LIB_DEST="$STAGING/lib/libembedpdf.a"
+    ;;
   darwin-* | ios-*)
     LIB_SOURCE="$OUT/libembedpdf.dylib"
     LIB_DEST="$STAGING/lib/libembedpdf.dylib"
@@ -39,7 +44,7 @@ case "$TARGET" in
     LIB_SOURCE="$OUT/libembedpdf.so"
     LIB_DEST="$STAGING/lib/libembedpdf.so"
     ;;
-  linuxmusl-*|wasm32)
+  linuxmusl-*|wasm32*)
     LIB_SOURCE="$OUT/obj/libembedpdf.a"
     LIB_DEST="$STAGING/lib/libembedpdf.a"
     ;;
@@ -59,8 +64,10 @@ if [[ -n "${DLL_SOURCE:-}" && ! -f "$DLL_SOURCE" ]]; then
 fi
 
 # The phone libraries export the C API and nothing else
-# (docs/embedpdf/fork-ledger.md, rule runtime-exports).
+# (docs/embedpdf/fork-ledger.md, rule runtime-exports). A static archive
+# exports nothing itself: the app's link decides.
 case "$TARGET" in
+  darwin-static-* | ios-static-* | ios-sim-static-*) ;;
   ios-* | android-*)
     python3 "$SOURCE_DIR/scripts/embedpdf-runtime/check-exports.py" "$LIB_SOURCE"
     ;;
@@ -80,6 +87,7 @@ mkdir -p "$STAGING/include" "$STAGING/lib" "$STAGING/LICENSES" "$OUTPUT_DIR"
 cp -R "$SOURCE_DIR/public/." "$STAGING/include/"
 cp "$LIB_SOURCE" "$LIB_DEST"
 case "$TARGET" in
+  darwin-static-* | ios-static-* | ios-sim-static-*) ;;
   darwin-* | ios-*)
     install_name_tool -id "@rpath/libembedpdf.dylib" "$LIB_DEST"
     ;;
@@ -89,6 +97,12 @@ if [[ -n "${DLL_SOURCE:-}" ]]; then
   cp "$DLL_SOURCE" "$DLL_DEST"
 fi
 cp "$OUT/args.gn" "$STAGING/args.gn"
+# A wasm archive names its emsdk (rule wasm-exceptions): a program links it
+# with the same one.
+EMSDK_METADATA=""
+if [[ "$TARGET" == wasm32* ]]; then
+  EMSDK_METADATA=$',\n  "emsdkVersion": "'"$("$SOURCE_DIR/scripts/embedpdf-runtime/emsdk-version.sh" "$TARGET")"'"'
+fi
 cp "$SOURCE_DIR/LICENSE" "$STAGING/LICENSES/PDFIUM_LICENSE"
 
 cat > "$STAGING/BUILD-METADATA.json" <<EOF
@@ -96,7 +110,7 @@ cat > "$STAGING/BUILD-METADATA.json" <<EOF
   "name": "embedpdf-runtime",
   "target": "$TARGET",
   "sha": "$SHA",
-  "createdAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+  "createdAt": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")"${EMSDK_METADATA}
 }
 EOF
 

@@ -62,6 +62,7 @@ All commands run from the fork's root.
    bash scripts/embedpdf-runtime/build-target.sh <target>
    python3 scripts/embedpdf-runtime/check-globals.py out/embedpdf-runtime/<target>/libembedpdf.{so,dylib}
    bash scripts/embedpdf-runtime/build-target.sh wasm32
+   bash scripts/embedpdf-runtime/build-target.sh wasm32-eh   # with emsdk 4.0.0 active
    ```
    - Run `apply-patches.sh` for every target. A `DEPS` roll can break a patch;
      refresh it and say so in the report.
@@ -100,6 +101,8 @@ All commands run from the fork's root.
 - **Fork tags** (`check-fork-tags.py --strict`).
 - **Target args** (`tests/target-args.test.sh`): every target's gn args,
   floors included.
+- **Emsdk versions** (`tests/emsdk-version.test.sh`): each wasm target's
+  emsdk, which its build row installs and `build-target.sh` checks.
 - **One commit** (`write-manifest.sh`, tested by
   `tests/write-manifest.test.py`): the manifest lists only files of its
   commit, one archive per target.
@@ -122,8 +125,10 @@ All commands run from the fork's root.
   program built against each phone, Mac and Windows archive at its floor, run
   in an iOS simulator (`ios-sim-arm64`), in an Android emulator at the floor's
   API level (`android-x64`), on the Mac runner (`darwin-arm64`, and
-  `darwin-x64` under Rosetta) and on a Windows runner of each CPU.
-  `ios-arm64` and `android-arm64` are linked only; every other row must run
+  `darwin-x64` under Rosetta) and on a Windows runner of each CPU. The static
+  Apple archives run the same way, linked with the SDK's libc++ and the
+  frameworks. `ios-arm64`, `ios-static-arm64` and `android-arm64` are linked
+  only; every other row must run
   its program (`EMBEDPDF_MUST_RUN`), so a runner that can't run its target
   fails. The iOS and macOS rows also build a Swift program against their
   XCFramework slice and run it, and the macOS rows the C program too.
