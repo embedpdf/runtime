@@ -62,9 +62,12 @@ std::optional<FX_RGB_STRUCT<float>> CPDF_Bookmark::GetColor() const {
   if (!rgb_array || rgb_array->size() != 3) {
     return std::nullopt;
   }
-  float red = rgb_array->GetNumberAt(0)->GetNumber();
-  float green = rgb_array->GetNumberAt(1)->GetNumber();
-  float blue = rgb_array->GetNumberAt(2)->GetNumber();
+  // EmbedPDF(bug-fix): upstream read each entry through GetNumberAt(), which
+  // is null for an entry that isn't a direct number (a name, or a reference
+  // to a number), and called through it.
+  float red = rgb_array->GetFloatAt(0);
+  float green = rgb_array->GetFloatAt(1);
+  float blue = rgb_array->GetFloatAt(2);
   return {{red, green, blue}};
 }
 
