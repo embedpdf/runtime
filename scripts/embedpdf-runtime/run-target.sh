@@ -59,6 +59,19 @@ XCFRAMEWORK_ZIP="$ARTIFACT_DIR/EmbedPDFRuntime.xcframework.zip"
 PDF="$SOURCE_DIR/testing/resources/hello_world.pdf"
 EXPECTED_TEXT="Hello, world!"
 
+# with_timeout, stop_process: nothing this script stops or cleans up waits
+# without a limit, and neither does a run of the program.
+source "$SOURCE_DIR/scripts/embedpdf-runtime/time-limits.sh"
+# Seconds for each run of the program, each simctl shutdown or delete, adb emu
+# kill, the emulator's own shutdown after it, and avdmanager delete avd. A
+# command out of time gets TERM, then KILL (time-limits.sh), so the cleanup
+# (the EXIT trap) ends within 4 minutes on Android and 3 per simulator on iOS.
+PROGRAM_LIMIT=120
+SIMCTL_LIMIT=60
+ADB_LIMIT=30
+EMULATOR_QUIT_LIMIT=60
+AVDMANAGER_LIMIT=60
+
 TARGETS="ios-arm64 ios-sim-arm64 android-arm64 android-x64 darwin-arm64 darwin-x64 win32-x64 win32-arm64"
 if [[ " $TARGETS " != *" $TARGET "* || -z "$TARGET" ]]; then
   echo "usage: $0 <$(tr ' ' '|' <<<"$TARGETS")> [<archive>]" >&2
@@ -102,30 +115,6 @@ CFLAGS=(-std=c11 -O1 -Wall -I "$PACKAGE/include" "$PROGRAM_SOURCE"
 # A gn argument of the archive's args.gn, without quotes.
 archive_arg() {
   "$SOURCE_DIR/scripts/embedpdf-runtime/archive-arg.sh" "$PACKAGE" "$1"
-}
-
-# Runs a command and stops it after $1 seconds. The watchdog stops its own
-# sleep when it is told to stop, so nothing is left running.
-with_timeout() {
-  local seconds="$1"
-  shift
-  "$@" &
-  local pid=$!
-  (
-    sleeper=""
-    trap 'kill "$sleeper" 2>/dev/null; exit 0' TERM
-    sleep "$seconds" &
-    sleeper=$!
-    wait "$sleeper"
-    echo "timed out after ${seconds}s: $*" >&2
-    kill "$pid" 2>/dev/null
-  ) &
-  local watchdog=$!
-  local status=0
-  wait "$pid" || status=$?
-  kill "$watchdog" 2>/dev/null || true
-  wait "$watchdog" 2>/dev/null || true
-  return "$status"
 }
 
 # The program is linked and this host can't run it, for the reason $1: linked
@@ -207,11 +196,12 @@ for r in runtimes:
     CREATED_SIMULATORS+=("$udid")
     echo "simulator: iOS $version ($runtime), $device_type, $udid"
     with_timeout "$BOOT_TIMEOUT" xcrun simctl bootstatus "$udid" -b >/dev/null
-    xcrun simctl spawn "$udid" "$PROGRAM" "$PDF" "$EXPECTED_TEXT"
+    with_timeout "$PROGRAM_LIMIT" xcrun simctl spawn "$udid" "$PROGRAM" "$PDF" "$EXPECTED_TEXT"
     if [[ -n "$swift_program" ]]; then
-      xcrun simctl spawn "$udid" "$swift_program" "$PDF" "$EXPECTED_TEXT"
+      with_timeout "$PROGRAM_LIMIT" xcrun simctl spawn "$udid" "$swift_program" "$PDF" \
+        "$EXPECTED_TEXT"
     fi
-    xcrun simctl shutdown "$udid"
+    with_timeout "$SIMCTL_LIMIT" xcrun simctl shutdown "$udid"
     ran+=("$version")
   done <<<"$runtimes"
   echo "ran on iOS ${ran[*]}"
@@ -320,9 +310,9 @@ run_macos() {
   local program
   for program in "${programs[@]}"; do
     if [[ -n "$translate" ]]; then
-      arch -x86_64 "$program" "$PDF" "$EXPECTED_TEXT"
+      with_timeout "$PROGRAM_LIMIT" arch -x86_64 "$program" "$PDF" "$EXPECTED_TEXT"
     else
-      "$program" "$PDF" "$EXPECTED_TEXT"
+      with_timeout "$PROGRAM_LIMIT" "$program" "$PDF" "$EXPECTED_TEXT"
     fi
   done
 }
@@ -437,7 +427,7 @@ run_windows() {
   fi
   echo "this machine's CPU: $(machine_name "$native") (IsWow64Process2: $native)"
   if [[ "$native" == "$cpu" ]]; then
-    "$PROGRAM" "$(native_path "$PDF")" "$EXPECTED_TEXT"
+    with_timeout "$PROGRAM_LIMIT" "$PROGRAM" "$(native_path "$PDF")" "$EXPECTED_TEXT"
   else
     linked_only "this machine's CPU is $(machine_name "$native"), not $(machine_name "$cpu")"
   fi
@@ -446,8 +436,8 @@ run_windows() {
 remove_simulators() {
   local udid
   for udid in "${CREATED_SIMULATORS[@]}"; do
-    xcrun simctl shutdown "$udid" >/dev/null 2>&1 || true
-    xcrun simctl delete "$udid" >/dev/null 2>&1 || true
+    with_timeout --quiet "$SIMCTL_LIMIT" xcrun simctl shutdown "$udid" || true
+    with_timeout --quiet "$SIMCTL_LIMIT" xcrun simctl delete "$udid" || true
   done
 }
 
@@ -506,7 +496,8 @@ run_android() {
   adb push "$PROGRAM" "$PACKAGE/lib/libembedpdf.so" "$PDF" "$dir/" >/dev/null
   adb shell chmod 755 "$dir/epdf_run_target"
   local output status=0
-  output="$(adb shell "cd $dir && LD_LIBRARY_PATH=$dir ./epdf_run_target hello_world.pdf '$EXPECTED_TEXT'")" ||
+  output="$(with_timeout "$PROGRAM_LIMIT" adb shell \
+    "cd $dir && LD_LIBRARY_PATH=$dir ./epdf_run_target hello_world.pdf '$EXPECTED_TEXT'")" ||
     status=$?
   printf '%s\n' "$output" | tr -d '\r'
   adb shell rm -rf "$dir"
@@ -593,14 +584,27 @@ start_emulator() {
   echo "emulator booted in $((SECONDS - deadline + BOOT_TIMEOUT))s"
 }
 
+# Asks the emulator to quit (adb emu kill), gives it EMULATOR_QUIT_LIMIT
+# seconds to, and only then stops it (stop_process: TERM, then KILL). TERM at
+# once, as before, gave it a second shutdown while the first was under way; a
+# passed row once hung there until the job's limit, the emulator still running.
+# A stop is cleanup, not what the row tests: a KILL is reported with the end of
+# the emulator's log, and the row's result stays as it was.
 stop_emulator() {
-  if [[ -n "${EMULATOR_PID:-}" ]]; then
-    adb emu kill >/dev/null 2>&1 || true
-    kill "$EMULATOR_PID" 2>/dev/null || true
-    wait "$EMULATOR_PID" 2>/dev/null || true
+  if [[ -n "${EMULATOR_PID:-}" ]] && kill -0 "$EMULATOR_PID" 2>/dev/null; then
+    with_timeout --quiet "$ADB_LIMIT" adb emu kill || true
+    if wait_for_exit "$EMULATOR_QUIT_LIMIT" "$EMULATOR_PID"; then
+      reap_if_ended "$EMULATOR_PID"
+    else
+      echo "the emulator did not quit in ${EMULATOR_QUIT_LIMIT}s after adb emu kill: TERM" >&2
+      if ! stop_process "$EMULATOR_PID" emulator; then
+        tail -n 40 "$WORK/emulator.log" >&2 || true
+      fi
+    fi
   fi
   if ((AVD_CREATED)); then
-    "$AVDMANAGER" delete avd --name "$AVD" </dev/null >/dev/null 2>&1 || true
+    with_timeout --quiet "$AVDMANAGER_LIMIT" "$AVDMANAGER" delete avd --name "$AVD" </dev/null ||
+      true
   fi
 }
 
