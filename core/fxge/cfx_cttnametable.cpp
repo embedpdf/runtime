@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "core/fxcrt/byteorder.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 
 namespace {
 
@@ -31,7 +32,7 @@ CFX_CTTNameTable::CFX_CTTNameTable(pdfium::span<const uint8_t> name_table) {
   pdfium::span<const uint8_t> str = name_table.subspan(nStringOffset);
   pdfium::span<const uint8_t> name_record = name_table.subspan<6u>();
   for (uint16_t i = 0; i < nNameCount; ++i) {
-    size_t record_offset = static_cast<size_t>(i) * 12;
+    size_t record_offset = pdfium::strict_cast<size_t>(i) * 12;
     if (name_record.size() - record_offset < 12) {
       break;
     }
@@ -47,7 +48,7 @@ CFX_CTTNameTable::CFX_CTTNameTable(pdfium::span<const uint8_t> name_table) {
     uint16_t nNameLength = ReadUInt16FromSpanAtOffset(record, 8);
     uint16_t nNameOffset = ReadUInt16FromSpanAtOffset(record, 10);
     // Avoid out of bounds crashes if the length and/or offset are wrong.
-    if (static_cast<size_t>(nNameLength) + nNameOffset > str.size()) {
+    if (pdfium::strict_cast<size_t>(nNameLength) + nNameOffset > str.size()) {
       continue;
     }
 
@@ -55,13 +56,13 @@ CFX_CTTNameTable::CFX_CTTNameTable(pdfium::span<const uint8_t> name_table) {
     if (nPlatformID != 1) {
       family.Reserve(nNameLength / 2);
       for (uint16_t j = 0; j < nNameLength / 2; ++j) {
-        family += static_cast<wchar_t>(
+        family += pdfium::strict_cast<wchar_t>(
             ReadUInt16FromSpanAtOffset(str, nNameOffset + j * 2));
       }
     } else {
       family.Reserve(nNameLength);
       for (uint16_t j = 0; j < nNameLength; ++j) {
-        family += static_cast<wchar_t>(str[nNameOffset + j]);
+        family += pdfium::strict_cast<wchar_t>(str[nNameOffset + j]);
       }
     }
     family_names_.push_back(std::move(family));

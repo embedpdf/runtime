@@ -627,6 +627,20 @@ wchar_t UnicodeFromZapfDingbatsName(const char* name) {
 }
 #endif  // defined(PDF_ENABLE_FONTATIONS)
 
+#if defined(PDF_ENABLE_FONTATIONS)
+skrifa::MmResult LoadMMOutline(const skrifa::SkrifaFont& font,
+                               uint32_t glyph_index,
+                               int dest_width,
+                               const CFX_SubstFont* subst_font,
+                               skrifa::Outline& outline) {
+  if (!subst_font || !subst_font->IsBuiltInGenericFont()) {
+    return skrifa::MmResult::NotApplicable;
+  }
+  return font.mm_unscaled_outline(glyph_index, dest_width,
+                                  subst_font->GetWeight(), outline);
+}
+#endif  // defined(PDF_ENABLE_FONTATIONS)
+
 }  // namespace
 
 #if defined(PDF_ENABLE_FONTATIONS)
@@ -1111,10 +1125,17 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
       return nullptr;
     }
     skrifa::Outline outline;
-    bool is_scaled = IsTtOt() && skrifa_font_->font->hinted_outline(
-                                     glyph_index, kFixedPpem,
-                                     /*is_pedantic=*/false, outline);
-    if (!is_scaled &&
+    const skrifa::MmResult mm_result = LoadMMOutline(
+        *skrifa_font_->font, glyph_index, dest_width, subst_font, outline);
+    if (mm_result == skrifa::MmResult::Error) {
+      return nullptr;
+    }
+    const bool is_mm = (mm_result == skrifa::MmResult::Ok);
+    const bool is_scaled =
+        !is_mm && IsTtOt() &&
+        skrifa_font_->font->hinted_outline(glyph_index, kFixedPpem,
+                                           /*is_pedantic=*/false, outline);
+    if (!is_mm && !is_scaled &&
         !skrifa_font_->font->unscaled_outline(glyph_index, outline)) {
       return nullptr;
     }
@@ -1126,8 +1147,9 @@ std::unique_ptr<CFX_GlyphBitmap> CFX_Face::RenderGlyph(
         is_scaled ? outline.advance_width * upem / kFixedPpem
                   : outline.advance_width;
     CFX_Matrix effective_matrix = matrix;
-    AdjustSubstFontTransform(subst_font, dest_width, unscaled_advance,
-                             is_cid_font, is_vertical, &effective_matrix);
+    AdjustSubstFontTransform(subst_font, is_mm ? 0 : dest_width,
+                             unscaled_advance, is_cid_font, is_vertical,
+                             &effective_matrix);
 #if defined(PDF_ENABLE_FREETYPE)
     const float scale = is_scaled ? 1.0f : kFixedPpem / upem;
     const bool is_lcd = (anti_alias == FontAntiAliasingMode::kLcd);
@@ -1417,12 +1439,18 @@ std::unique_ptr<CFX_Path> CFX_Face::LoadGlyphPath(
   if (CFX_GEModule::IsFontations()) {
     if (skrifa_font_ && skrifa_font_->font->is_ok()) {
       skrifa::Outline outline;
-      if (skrifa_font_->font->unscaled_outline(glyph_index, outline)) {
+      const skrifa::MmResult mm_result = LoadMMOutline(
+          *skrifa_font_->font, glyph_index, dest_width, subst_font, outline);
+      if (mm_result == skrifa::MmResult::Error) {
+        return nullptr;
+      }
+      const bool is_mm = (mm_result == skrifa::MmResult::Ok);
+      if (is_mm || skrifa_font_->font->unscaled_outline(glyph_index, outline)) {
         int upem = skrifa_font_->font->units_per_em();
         if (upem > 0) {
-          float scale = 1.0f / static_cast<float>(upem);
+          float scale = 1.0f / pdfium::strict_cast<float>(upem);
           CFX_Matrix matrix(scale, 0, 0, scale, 0, 0);
-          AdjustSubstFontTransform(subst_font, dest_width,
+          AdjustSubstFontTransform(subst_font, is_mm ? 0 : dest_width,
                                    outline.advance_width, /*is_cid_font=*/false,
                                    is_vertical, &matrix);
           auto path = ConvertOutline(outline);
@@ -1530,8 +1558,19 @@ int CFX_Face::GetGlyphWidth(uint32_t glyph_index,
                             const CFX_SubstFont* subst_font) {
 #if defined(PDF_ENABLE_FONTATIONS)
   if (CFX_GEModule::IsFontations()) {
-    if (subst_font && subst_font->IsBuiltInGenericFont() && dest_width > 0) {
-      return dest_width;
+    if (subst_font && subst_font->IsBuiltInGenericFont()) {
+      int32_t mm_width = 0;
+      const skrifa::MmResult mm_result = skrifa_font_->font->mm_glyph_width(
+          glyph_index, dest_width, weight, mm_width);
+      if (mm_result == skrifa::MmResult::Error) {
+        return 0;
+      }
+      if (mm_result == skrifa::MmResult::Ok) {
+        return EmAdjust(mm_width);
+      }
+      if (dest_width > 0) {
+        return dest_width;
+      }
     }
     skrifa::Outline outline;
     if (skrifa_font_->font->unscaled_outline(glyph_index, outline)) {
@@ -1610,7 +1649,7 @@ ByteString CFX_Face::GetGlyphName(uint32_t glyph_index) {
   NOTREACHED();
 }
 
-int CFX_Face::GetCharIndex(uint32_t code) {
+uint32_t CFX_Face::GetCharIndex(uint32_t code) {
 #if defined(PDF_ENABLE_FONTATIONS)
   if (CFX_GEModule::IsFontations()) {
     const bool unicode_or_none =
@@ -1618,11 +1657,10 @@ int CFX_Face::GetCharIndex(uint32_t code) {
         selected_encoding_ == fxge::FontEncoding::kNone;
     if (IsPostScriptFont()) {
       if (unicode_or_none) {
-        return static_cast<int>(skrifa_font_->font->unicode_to_gid(code));
+        return skrifa_font_->font->unicode_to_gid(code);
       }
       if (code <= 0xFF) {
-        return static_cast<int>(
-            skrifa_font_->font->code_to_gid(static_cast<uint8_t>(code)));
+        return skrifa_font_->font->code_to_gid(static_cast<uint8_t>(code));
       }
       return 0;
     }
@@ -1630,18 +1668,18 @@ int CFX_Face::GetCharIndex(uint32_t code) {
       uint32_t gid = skrifa_font_->font->cmap_char_to_gid(
           selected_charmap_index_.value(), code);
       if (gid != 0) {
-        return static_cast<int>(gid);
+        return gid;
       }
     }
     if (unicode_or_none) {
       uint32_t gid = skrifa_font_->font->unicode_to_gid(code);
       if (gid != 0) {
-        return static_cast<int>(gid);
+        return gid;
       }
     }
     if (selected_charmap_index_.has_value()) {
-      return static_cast<int>(skrifa_font_->font->cmap_char_to_gid(
-          selected_charmap_index_.value(), code));
+      return skrifa_font_->font->cmap_char_to_gid(
+          selected_charmap_index_.value(), code);
     }
     return 0;
   }
@@ -1655,10 +1693,10 @@ int CFX_Face::GetCharIndex(uint32_t code) {
   NOTREACHED();
 }
 
-int CFX_Face::GetNameIndex(const char* name) {
+uint32_t CFX_Face::GetNameIndex(const char* name) {
 #if defined(PDF_ENABLE_FONTATIONS)
   if (CFX_GEModule::IsFontations()) {
-    return static_cast<int>(skrifa_font_->font->name_index(name));
+    return skrifa_font_->font->name_index(name);
   }
 #endif  // defined(PDF_ENABLE_FONTATIONS)
 #if defined(PDF_ENABLE_FREETYPE)
@@ -1756,8 +1794,9 @@ std::optional<FX_RECT> CFX_Face::GetFontGlyphBBox(uint32_t glyph_index) {
     FX_RECT result =
         ScaledFXRectFromFTPos(cbox.xMin, cbox.yMax, cbox.xMax, cbox.yMin,
                               pixelSize.width, pixelSize.height);
-    result.top = std::min(result.top, static_cast<int>(GetAscender()));
-    result.bottom = std::max(result.bottom, static_cast<int>(GetDescender()));
+    result.top = std::min(result.top, pdfium::strict_cast<int>(GetAscender()));
+    result.bottom =
+        std::max(result.bottom, pdfium::strict_cast<int>(GetDescender()));
     FT_Done_Glyph(glyph);
     return result;
   }
@@ -1775,17 +1814,19 @@ std::optional<FX_RECT> CFX_Face::GetFontGlyphBBox(uint32_t glyph_index) {
 #endif  // defined(PDF_ENABLE_FREETYPE)
 }
 
-FX_RECT CFX_Face::GetCharBBox(uint32_t code, int glyph_index) {
+FX_RECT CFX_Face::GetCharBBox(uint32_t code, uint32_t glyph_index) {
   FX_RECT rect;
 #if defined(PDF_ENABLE_FONTATIONS)
   if (CFX_GEModule::IsFontations()) {
-    if (glyph_index < 0 || LoadGlyph(glyph_index, /*scale=*/false) != 0) {
+    if (glyph_index == kInvalidGlyphIndex ||
+        LoadGlyph(glyph_index, /*scale=*/false) != 0) {
       return rect;
     }
     rect = GetGlyphBBox(glyph_index);
     if (IsTricky()) {
-      rect.top = std::min(rect.top, static_cast<int>(GetAscender()));
-      rect.bottom = std::max(rect.bottom, static_cast<int>(GetDescender()));
+      rect.top = std::min(rect.top, pdfium::strict_cast<int>(GetAscender()));
+      rect.bottom =
+          std::max(rect.bottom, pdfium::strict_cast<int>(GetDescender()));
     } else {
       if (rect.top <= kMaxRectTop) {
         rect.top += rect.top / 64;
@@ -1823,8 +1864,9 @@ FX_RECT CFX_Face::GetCharBBox(uint32_t code, int glyph_index) {
               FX_RECT(xMin * 1000 / pixel_size_x, yMax * 1000 / pixel_size_y,
                       xMax * 1000 / pixel_size_x, yMin * 1000 / pixel_size_y);
         }
-        rect.top = std::min(rect.top, static_cast<int>(GetAscender()));
-        rect.bottom = std::max(rect.bottom, static_cast<int>(GetDescender()));
+        rect.top = std::min(rect.top, pdfium::strict_cast<int>(GetAscender()));
+        rect.bottom =
+            std::max(rect.bottom, pdfium::strict_cast<int>(GetDescender()));
         FT_Done_Glyph(glyph);
       }
     }
@@ -2220,11 +2262,9 @@ SkTypeface* CFX_Face::GetOrCreateSkTypeface() {
 CFX_Face::~CFX_Face() = default;
 
 #if defined(PDF_ENABLE_FREETYPE)
-void CFX_Face::AdjustVariationParams(int glyph_index,
+void CFX_Face::AdjustVariationParams(uint32_t glyph_index,
                                      int dest_width,
                                      int weight) {
-  // TODO(https://crbug.com/42271123): Implement variation parameters adjustment
-  // in Skia/Fontations.
   DCHECK_GE(dest_width, 0);
 
   FT_FaceRec* rec = GetRec();
@@ -2284,7 +2324,7 @@ void CFX_Face::AdjustSubstFontTransform(const CFX_SubstFont* subst_font,
       advance_width > 0) {
     int glyph_width = EmAdjust(static_cast<int>(advance_width));
     if (glyph_width > 0) {
-      float scale_x = static_cast<float>(dest_width) / glyph_width;
+      float scale_x = pdfium::strict_cast<float>(dest_width) / glyph_width;
       matrix->a *= scale_x;
       matrix->b *= scale_x;
     }

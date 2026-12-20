@@ -59,11 +59,11 @@ std::map<uint32_t, Written> WrittenCharacters(CPDF_Font* font) {
       continue;
     }
     bool vertical = false;
-    const int glyph = font->GlyphFromCharCode(write_code, &vertical);
-    if (glyph <= 0) {
+    const uint32_t glyph = font->GlyphFromCharCode(write_code, &vertical);
+    if (glyph == CFX_Face::kInvalidGlyphIndex || glyph == 0) {
       continue;
     }
-    written[scalar] = {static_cast<uint32_t>(glyph),
+    written[scalar] = {glyph,
                        font->GetCharWidth(write_code)};
   }
   return written;

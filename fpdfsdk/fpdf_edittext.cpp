@@ -51,34 +51,35 @@
 #include "public/fpdf_edit.h"
 
 // These checks are here because core/ and public/ cannot depend on each other.
-static_assert(static_cast<int>(TextRenderingMode::MODE_UNKNOWN) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_UNKNOWN) ==
                   FPDF_TEXTRENDERMODE_UNKNOWN,
               "TextRenderingMode::MODE_UNKNOWN value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_FILL) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_FILL) ==
                   FPDF_TEXTRENDERMODE_FILL,
               "TextRenderingMode::MODE_FILL value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_STROKE) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_STROKE) ==
                   FPDF_TEXTRENDERMODE_STROKE,
               "TextRenderingMode::MODE_STROKE value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_FILL_STROKE) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_FILL_STROKE) ==
                   FPDF_TEXTRENDERMODE_FILL_STROKE,
               "TextRenderingMode::MODE_FILL_STROKE value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_INVISIBLE) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_INVISIBLE) ==
                   FPDF_TEXTRENDERMODE_INVISIBLE,
               "TextRenderingMode::MODE_INVISIBLE value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_FILL_CLIP) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_FILL_CLIP) ==
                   FPDF_TEXTRENDERMODE_FILL_CLIP,
               "TextRenderingMode::MODE_FILL_CLIP value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_STROKE_CLIP) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_STROKE_CLIP) ==
                   FPDF_TEXTRENDERMODE_STROKE_CLIP,
               "TextRenderingMode::MODE_STROKE_CLIP value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_FILL_STROKE_CLIP) ==
-                  FPDF_TEXTRENDERMODE_FILL_STROKE_CLIP,
-              "TextRenderingMode::MODE_FILL_STROKE_CLIP value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_CLIP) ==
+static_assert(
+    pdfium::strict_cast<int>(TextRenderingMode::MODE_FILL_STROKE_CLIP) ==
+        FPDF_TEXTRENDERMODE_FILL_STROKE_CLIP,
+    "TextRenderingMode::MODE_FILL_STROKE_CLIP value mismatch");
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_CLIP) ==
                   FPDF_TEXTRENDERMODE_CLIP,
               "TextRenderingMode::MODE_CLIP value mismatch");
-static_assert(static_cast<int>(TextRenderingMode::MODE_LAST) ==
+static_assert(pdfium::strict_cast<int>(TextRenderingMode::MODE_LAST) ==
                   FPDF_TEXTRENDERMODE_LAST,
               "TextRenderingMode::MODE_LAST value mismatch");
 
@@ -382,8 +383,10 @@ FPDFText_SetText(FPDF_PAGEOBJECT text_object, FPDF_WIDESTRING text) {
   WideString encoded_text = UNSAFE_BUFFERS(WideStringFromFPDFWideString(text));
   ByteString byte_text;
   for (wchar_t wc : encoded_text) {
-    text_obj->GetFont()->AppendChar(
-        &byte_text, text_obj->GetFont()->CharCodeFromUnicode(wc));
+    uint32_t charcode = text_obj->GetFont()->CharCodeFromUnicode(wc);
+    if (charcode != CPDF_Font::kInvalidCharCode) {
+      text_obj->GetFont()->AppendChar(&byte_text, charcode);
+    }
   }
   if (byte_text.IsEmpty()) {
     return false;
@@ -825,7 +828,10 @@ FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV FPDFFont_GetGlyphWidth(FPDF_FONT font,
     return false;
   }
 
-  uint32_t charcode = pFont->CharCodeFromUnicode(static_cast<wchar_t>(glyph));
+  uint32_t charcode = pFont->CharCodeFromUnicode(glyph);
+  if (charcode == CPDF_Font::kInvalidCharCode) {
+    return false;
+  }
 
   CPDF_CIDFont* pCIDFont = pFont->AsCIDFont();
   if (pCIDFont && pCIDFont->IsVertWriting()) {
@@ -845,12 +851,10 @@ FPDFFont_GetGlyphPath(FPDF_FONT font, uint32_t glyph, float font_size) {
     return nullptr;
   }
 
-  auto maybe_glyph = pdfium::try_cast<wchar_t>(glyph);
-  if (!maybe_glyph.has_value()) {
+  uint32_t charcode = pFont->CharCodeFromUnicode(glyph);
+  if (charcode == CPDF_Font::kInvalidCharCode) {
     return nullptr;
   }
-
-  uint32_t charcode = pFont->CharCodeFromUnicode(maybe_glyph.value());
   static constexpr float kCharCodePosition = 0;
   std::vector<TextCharPos> pos = pFont->GetCharPosList(
       pdfium::span_from_ref(charcode), pdfium::span_from_ref(kCharCodePosition),

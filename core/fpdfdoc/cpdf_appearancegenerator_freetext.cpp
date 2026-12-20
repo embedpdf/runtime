@@ -587,7 +587,7 @@ void EmitTextRuns(fxcrt::ostringstream& s,
       const float scale = run.style.horz_scale > 0 ? run.style.horz_scale : 1;
 
       if (run.font_entry != cur_entry || size != cur_size) {
-        s << "/" << map.GetPDFFontAlias(run.font_entry) << " ";
+        s << "/" << PDF_NameEncode(map.GetPDFFontAlias(run.font_entry)) << " ";
         RichNum(s, size) << " Tf\n";
         cur_entry = run.font_entry;
         cur_size = size;

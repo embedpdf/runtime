@@ -30,6 +30,7 @@
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/data_vector.h"
 #include "core/fxcrt/notreached.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/stl_util.h"
 #include "core/fxcrt/to_underlying.h"
 #include "core/fxge/cfx_renderdevice.h"
@@ -400,7 +401,7 @@ FPDFImageObj_GetImageDataDecoded(FPDF_PAGEOBJECT image_object,
   return DecodeStreamMaybeCopyAndReturnLength(
       std::move(pImgStream),
       UNSAFE_BUFFERS(pdfium::span(static_cast<uint8_t*>(buffer),
-                                  static_cast<size_t>(buflen))));
+                                  pdfium::strict_cast<size_t>(buflen))));
 }
 
 FPDF_EXPORT unsigned long FPDF_CALLCONV
@@ -426,7 +427,7 @@ FPDFImageObj_GetImageDataRaw(FPDF_PAGEOBJECT image_object,
   return GetRawStreamMaybeCopyAndReturnLength(
       std::move(pImgStream),
       UNSAFE_BUFFERS(pdfium::span(static_cast<uint8_t*>(buffer),
-                                  static_cast<size_t>(buflen))));
+                                  pdfium::strict_cast<size_t>(buflen))));
 }
 
 FPDF_EXPORT int FPDF_CALLCONV
@@ -538,7 +539,7 @@ FPDFImageObj_GetImageMetadata(FPDF_PAGEOBJECT image_object,
   metadata->bits_per_pixel = pSource->GetBPP();
   if (pSource->GetColorSpace()) {
     metadata->colorspace =
-        static_cast<int>(pSource->GetColorSpace()->GetFamily());
+        pdfium::strict_cast<int>(pSource->GetColorSpace()->GetFamily());
   }
   return true;
 }

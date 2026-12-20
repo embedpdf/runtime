@@ -13,6 +13,7 @@
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/notreached.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/stl_util.h"
 #include "core/fxcrt/xml/cfx_xmldocument.h"
 #include "core/fxcrt/xml/cfx_xmlelement.h"
@@ -1585,12 +1586,12 @@ XFA_VERSION CXFA_Document::ParseXFAVersion(const WideString& wsTemplateNS) {
     return XFA_VERSION_UNKNOWN;
   }
 
-  int8_t iMajor = FXSYS_wtoi(
+  int8_t iMajor =
       wsTemplateNS.Substr(prefixLength, nDotPos.value() - prefixLength)
-          .c_str());
-  int8_t iMinor = FXSYS_wtoi(wsTemplateNS.Substr(nDotPos.value() + 1).c_str());
-  XFA_VERSION eVersion =
-      static_cast<XFA_VERSION>(static_cast<int32_t>(iMajor) * 100 + iMinor);
+          .GetInteger();
+  int8_t iMinor = wsTemplateNS.Substr(nDotPos.value() + 1).GetInteger();
+  XFA_VERSION eVersion = static_cast<XFA_VERSION>(
+      pdfium::strict_cast<int32_t>(iMajor) * 100 + iMinor);
   if (eVersion < XFA_VERSION_MIN || eVersion > XFA_VERSION_MAX) {
     return XFA_VERSION_UNKNOWN;
   }

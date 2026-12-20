@@ -10,17 +10,21 @@
 #include <utility>
 #include <variant>
 
+#include "build/build_config.h"
 #include "core/fpdfapi/font/cpdf_cid2unicodemap.h"
+#include "core/fpdfapi/font/cpdf_font.h"
 #include "core/fpdfapi/font/cpdf_fontglobals.h"
 #include "core/fpdfapi/parser/cpdf_simple_parser.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
 #include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_safe_types.h"
+#include "core/fxcrt/utf16.h"
 
 namespace {
 
 constexpr uint32_t kCidLimit = 0xffff;
+constexpr uint32_t kMultiCharMask = 0x80000000;
 
 // Per spec, bfchar and bfrange sections should have at most 100 entries. Some
 // PDFs violate this part of the spec and other PDF parsers tolerate it. So set
@@ -65,18 +69,26 @@ WideString CPDF_ToUnicodeMap::Lookup(uint32_t charcode) const {
   }
 
   uint32_t value = it->second;
-  wchar_t unicode = static_cast<wchar_t>(value & 0xffff);
-  if (unicode != 0xffff) {
-    return WideString(unicode);
+  if (value & kMultiCharMask) {
+    return multi_char_vec_[value & ~kMultiCharMask];
   }
-
-  size_t index = value >> 16;
-  return index < multi_char_vec_.size() ? multi_char_vec_[index] : WideString();
+#if defined(WCHAR_T_IS_16_BIT)
+  if (value >= pdfium::kMinimumSupplementaryCodePoint) {
+    if (value > pdfium::kMaximumSupplementaryCodePoint) {
+      return WideString();
+    }
+    pdfium::SurrogatePair pair(value);
+    WideString result(pdfium::strict_cast<wchar_t>(pair.high()));
+    result += pdfium::strict_cast<wchar_t>(pair.low());
+    return result;
+  }
+#endif
+  return WideString(pdfium::checked_cast<wchar_t>(value));
 }
 
-uint32_t CPDF_ToUnicodeMap::ReverseLookup(wchar_t unicode) const {
+uint32_t CPDF_ToUnicodeMap::ReverseLookup(uint32_t unicode) const {
   auto it = reverse_map_.find(unicode);
-  return it != reverse_map_.end() ? it->second : 0;
+  return it != reverse_map_.end() ? it->second : CPDF_Font::kInvalidCharCode;
 }
 
 size_t CPDF_ToUnicodeMap::GetUnicodeCountByCharcodeForTesting(
@@ -300,6 +312,10 @@ ByteStringView CPDF_ToUnicodeMap::HandleBeginBFRange(
     }
 
     WideString destcode = StringToWideString(start);
+    if (destcode.IsEmpty()) {
+      is_valid = false;
+      continue;
+    }
     if (destcode.GetLength() == 1) {
       uint32_t start_value = pdfium::checked_cast<uint32_t>(destcode.Front());
       CHECK_LE(start_value, 0xffff);
@@ -343,8 +359,7 @@ ByteStringView CPDF_ToUnicodeMap::HandleBeginBFRange(
         const auto& range = std::get<MultimapMultiDestRange>(entry);
         uint32_t code = range.low_code;
         for (const auto& retcode : range.retcodes) {
-          InsertIntoMaps(code, GetMultiCharIndexIndicator());
-          multi_char_vec_.push_back(retcode);
+          InsertIntoMaps(code, AppendMultiChar(retcode));
           ++code;
         }
       }
@@ -353,10 +368,11 @@ ByteStringView CPDF_ToUnicodeMap::HandleBeginBFRange(
   return word;
 }
 
-uint32_t CPDF_ToUnicodeMap::GetMultiCharIndexIndicator() const {
-  FX_SAFE_UINT32 uni = multi_char_vec_.size();
-  uni = uni * 0x10000 + 0xffff;
-  return uni.ValueOrDefault(0);
+uint32_t CPDF_ToUnicodeMap::AppendMultiChar(WideString destcode) {
+  CHECK_LT(multi_char_vec_.size(), kMultiCharMask);
+  uint32_t index = pdfium::checked_cast<uint32_t>(multi_char_vec_.size());
+  multi_char_vec_.push_back(std::move(destcode));
+  return index | kMultiCharMask;
 }
 
 void CPDF_ToUnicodeMap::SetCode(uint32_t srccode, WideString destcode) {
@@ -367,8 +383,7 @@ void CPDF_ToUnicodeMap::SetCode(uint32_t srccode, WideString destcode) {
   if (len == 1) {
     InsertIntoMaps(srccode, destcode.Front());
   } else {
-    InsertIntoMaps(srccode, GetMultiCharIndexIndicator());
-    multi_char_vec_.push_back(destcode);
+    InsertIntoMaps(srccode, AppendMultiChar(std::move(destcode)));
   }
 }
 
@@ -379,7 +394,9 @@ void CPDF_ToUnicodeMap::InsertIntoMaps(uint32_t code, uint32_t destcode) {
   // replaces an earlier mapping for the same code, which subset fonts rely on
   // when a catch-all bfrange is followed by overrides for individual codes.
   map_[code] = destcode;
-  reverse_map_[destcode] = code;
+  if (!(destcode & kMultiCharMask)) {
+    reverse_map_[destcode] = code;
+  }
 
   // TODO(crbug.com/554790604): Two rough edges remain here.
   //

@@ -62,8 +62,8 @@ static void AddBlackOverlayPaths(CPDF_Page* page,
       po->path().AppendPoint(region.quad[0], CFX_Path::Point::Type::kMove);
       po->path().AppendPoint(region.quad[1], CFX_Path::Point::Type::kLine);
       po->path().AppendPoint(region.quad[3], CFX_Path::Point::Type::kLine);
-      po->path().AppendPointAndClose(region.quad[2],
-                                     CFX_Path::Point::Type::kLine);
+      po->path().AppendPoint(region.quad[2], CFX_Path::Point::Type::kLine);
+      po->path().ClosePath();
     } else {
       // left/bottom/right/top in PAGE USER SPACE
       po->path().AppendFloatRect(region.bbox);

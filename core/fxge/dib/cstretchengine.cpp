@@ -121,8 +121,8 @@ bool CStretchEngine::UseInterpolateBilinear(
     int src_height) {
   return !options.bInterpolateBilinear && !options.bNoSmoothing &&
          abs(dest_width) != 0 &&
-         abs(dest_height) / 8 <
-             static_cast<long long>(src_width) * src_height / abs(dest_width);
+         abs(dest_height) / 8 < pdfium::strict_cast<long long>(src_width) *
+                                    src_height / abs(dest_width);
 }
 
 CStretchEngine::WeightTable::WeightTable() = default;
@@ -157,7 +157,7 @@ bool CStretchEngine::WeightTable::CalculateWeights(
 
   dest_min_ = dest_min;
 
-  const double scale = static_cast<double>(src_len) / dest_len;
+  const double scale = pdfium::strict_cast<double>(src_len) / dest_len;
   const double base = dest_len < 0 ? src_len : 0;
   const size_t weight_count = static_cast<size_t>(ceil(fabs(scale))) + 1;
   item_size_bytes_ = TotalBytesForWeightCount(weight_count);
@@ -227,14 +227,16 @@ bool CStretchEngine::WeightTable::CalculateWeights(
       if (dest_start > dest_end) {
         std::swap(dest_start, dest_end);
       }
-      double area_start = std::max(dest_start, static_cast<double>(dest_pixel));
-      double area_end = std::min(dest_end, static_cast<double>(dest_pixel + 1));
+      double area_start =
+          std::max(dest_start, pdfium::strict_cast<double>(dest_pixel));
+      double area_end =
+          std::min(dest_end, pdfium::strict_cast<double>(dest_pixel + 1));
       double weight = std::max(0.0, area_end - area_start);
       uint32_t fixed_weight = FixedFromDouble(weight + rounding_error);
       pixel_weights.SetWeightForPosition(j, fixed_weight);
       remaining -= fixed_weight;
       rounding_error =
-          weight - static_cast<double>(fixed_weight) / kFixedPointOne;
+          weight - pdfium::strict_cast<double>(fixed_weight) / kFixedPointOne;
     }
     // Note: underflow is defined behaviour for unsigned types and will
     // result in an out-of-range value.
@@ -314,8 +316,8 @@ CStretchEngine::CStretchEngine(ScanlineComposerIface* pDestBitmap,
       resample_options_ = options;
     }
   }
-  double scale_x = static_cast<float>(src_width_) / dest_width_;
-  double scale_y = static_cast<float>(src_height_) / dest_height_;
+  double scale_x = pdfium::strict_cast<float>(src_width_) / dest_width_;
+  double scale_y = pdfium::strict_cast<float>(src_height_) / dest_height_;
   double base_x = dest_width_ > 0 ? 0.0f : dest_width_;
   double base_y = dest_height_ > 0 ? 0.0f : dest_height_;
   double src_left = scale_x * (clip_rect.left + base_x);
@@ -506,8 +508,7 @@ void CStretchEngine::PlanHorzSpan(int start,
   const size_t original_group_count = horz_groups_.size();
   const size_t original_run_count = horz_runs_.size();
   const std::optional<StretchHorzRun> original_last_run =
-      horz_runs_.empty() ? std::nullopt
-                         : std::make_optional(horz_runs_.back());
+      horz_runs_.empty() ? std::nullopt : std::make_optional(horz_runs_.back());
   int fitting = 0;
   for (int i = 0; i < candidate_groups; ++i) {
     std::optional<StretchHorzGroup> group =
@@ -691,13 +692,18 @@ bool CStretchEngine::ContinueStretchHorz(PauseIndicatorIface* pPause) {
                fxcrt::Zip(weights, src_window)) {
             FX_ARGB argb = src_palette_[src_byte];
             if (dest_format_ == FXDIB_Format::kBgr) {
-              dest_r += pixel_weight * static_cast<uint8_t>(argb >> 16);
-              dest_g += pixel_weight * static_cast<uint8_t>(argb >> 8);
-              dest_b += pixel_weight * static_cast<uint8_t>(argb);
+              dest_r +=
+                  pixel_weight * pdfium::truncated_cast<uint8_t>(argb >> 16);
+              dest_g +=
+                  pixel_weight * pdfium::truncated_cast<uint8_t>(argb >> 8);
+              dest_b += pixel_weight * pdfium::truncated_cast<uint8_t>(argb);
             } else {
-              dest_b += pixel_weight * static_cast<uint8_t>(argb >> 24);
-              dest_g += pixel_weight * static_cast<uint8_t>(argb >> 16);
-              dest_r += pixel_weight * static_cast<uint8_t>(argb >> 8);
+              dest_b +=
+                  pixel_weight * pdfium::truncated_cast<uint8_t>(argb >> 24);
+              dest_g +=
+                  pixel_weight * pdfium::truncated_cast<uint8_t>(argb >> 16);
+              dest_r +=
+                  pixel_weight * pdfium::truncated_cast<uint8_t>(argb >> 8);
             }
           }
           FX_BGR_STRUCT<uint8_t>& dest = dest_pixels[dest_index++];

@@ -95,8 +95,9 @@ TEST_F(CPDFPathRedactorTest, PreservesCurvesOnBothSidesOfCut) {
                           CFX_Path::Point::Type::kBezier);
   path.path().AppendPoint(CFX_PointF(30.0f, 40.0f),
                           CFX_Path::Point::Type::kBezier);
-  path.path().AppendPointAndClose(CFX_PointF(0.0f, -20.0f),
-                                  CFX_Path::Point::Type::kBezier);
+  path.path().AppendPoint(CFX_PointF(0.0f, -20.0f),
+                          CFX_Path::Point::Type::kBezier);
+  path.path().ClosePath();
   path.set_winding_filltype();
   path.SetPathMatrix(CFX_Matrix());
 

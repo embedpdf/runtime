@@ -201,7 +201,7 @@ std::optional<int> ParseWeight(const WideString& raw) {
       return std::nullopt;
     }
   }
-  int weight = FXSYS_wtoi(value.c_str());
+  int weight = value.GetInteger();
   if (weight < 1 || weight > 1000) {
     return std::nullopt;
   }

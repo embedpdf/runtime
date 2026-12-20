@@ -8,6 +8,7 @@
 #include <stdint.h>
 
 #include <array>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -55,6 +56,9 @@ enum class FontEncoding : uint32_t;
 
 class CFX_Face final : public Retainable, public Observable {
  public:
+  static constexpr uint32_t kInvalidGlyphIndex =
+      std::numeric_limits<uint32_t>::max();
+
   using CharMap = void*;
 
   // Note that this corresponds to the cmap header in fonts, and not the cmap
@@ -151,10 +155,10 @@ class CFX_Face final : public Retainable, public Observable {
                                            const CFX_SubstFont* subst_font);
   ByteString GetGlyphName(uint32_t glyph_index);
 
-  int GetCharIndex(uint32_t code);
-  int GetNameIndex(const char* name);
+  uint32_t GetCharIndex(uint32_t code);
+  uint32_t GetNameIndex(const char* name);
 
-  FX_RECT GetCharBBox(uint32_t code, int glyph_index);
+  FX_RECT GetCharBBox(uint32_t code, uint32_t glyph_index);
 
   std::vector<CharCodeAndIndex> GetCharCodesAndIndices(char32_t max_char);
   // EmbedPDF(fonts): the code points up to |max_char| the current charmap
@@ -213,7 +217,7 @@ class CFX_Face final : public Retainable, public Observable {
 
   bool IsTricky() const;
 #if defined(PDF_ENABLE_FREETYPE)
-  void AdjustVariationParams(int glyph_index, int dest_width, int weight);
+  void AdjustVariationParams(uint32_t glyph_index, int dest_width, int weight);
 #endif
 #if defined(PDF_ENABLE_FONTATIONS)
   void AdjustSubstFontTransform(const CFX_SubstFont* subst_font,

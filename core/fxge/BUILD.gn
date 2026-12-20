@@ -2,12 +2,15 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
-import("//build/config/freetype/freetype.gni")
 import("../../pdfium.gni")
 import("../../testing/test.gni")
 
 if (pdf_enable_fontations) {
   import("//build/rust/rust_static_library.gni")
+}
+
+if (pdf_enable_freetype) {
+  import("//build/config/freetype/freetype.gni")
 }
 
 source_set("fxge") {
@@ -248,7 +251,10 @@ source_set("fxge") {
       "skia/fx_skia_device.cpp",
       "skia/fx_skia_device.h",
     ]
-    public_deps += [ "//skia" ]
+    public_deps += [
+      "//skia",
+      "//skia:skia_core_public_headers",
+    ]
   }
 
   visibility = [ "../../*" ]
@@ -278,11 +284,11 @@ source_set("test_support") {
     "display_list_device_driver.h",
   ]
   configs += [ "../../:pdfium_strict_config" ]
-  deps = [
+  public_deps = [
     ":fxge",
     "../fxcrt",
-    "../fxcrt:test_support",
   ]
+  deps = [ "../fxcrt:test_support" ]
 }
 
 pdfium_unittest_source_set("unittests") {
@@ -367,6 +373,7 @@ pdfium_embeddertest_source_set("embeddertests") {
       "../fpdfapi/page",
       "../fpdfapi/render",
       "//skia",
+      "//skia:skia_core_public_headers",
     ]
   }
 }

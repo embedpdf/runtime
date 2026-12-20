@@ -55,6 +55,7 @@
 #include "core/fxcrt/stl_util.h"
 #include "core/fxge/cfx_graphstate.h"
 #include "core/fxge/cfx_graphstatedata.h"
+#include "third_party/abseil-cpp/absl/cleanup/cleanup.h"
 
 namespace {
 
@@ -79,6 +80,10 @@ bool HaveSamePoints(pdfium::span<const CFX_Path::Point> a,
 }
 
 constexpr int kMaxFormLevel = 40;
+
+// AddPathObject() keeps the path point buffer for the next path, unless the
+// buffer has room for more points than this (3 KiB per parser).
+constexpr size_t kMaxRetainedPathPoints = 256;
 
 constexpr int kSingleCoordinatePair = 1;
 constexpr int kTensorCoordinatePairs = 16;
@@ -1775,31 +1780,37 @@ void CPDF_StreamContentParser::AddPathPointAndClose(
   path_points_.emplace_back(point, type, /*close=*/true);
 }
 
-// EmbedPDF(render-speedup): `path_points_` is reused, and the path is built
-// in AddPathObjectFromPoints(), which holds upstream's body of this function.
 void CPDF_StreamContentParser::AddPathObject(
     CFX_FillRenderOptions::FillType fill_type,
     RenderType render_type) {
+  absl::Cleanup clear_path_points = [this] {
+    if (path_points_.capacity() > kMaxRetainedPathPoints) {
+      // Free oversized buffers so a large path does not pin memory for the
+      // rest of parsing.
+      std::vector<CFX_Path::Point>().swap(path_points_);
+    } else {
+      // Retain capacity so the next path can reuse the buffer.
+      path_points_.clear();
+    }
+  };
   CFX_FillRenderOptions::FillType path_clip_type = path_clip_type_;
   path_clip_type_ = CFX_FillRenderOptions::FillType::kNoFill;
-  // `path_points_` is cleared, not released, so the next path reuses its
-  // capacity instead of growing a new vector.
-  AddPathObjectFromPoints(path_points_, path_clip_type, fill_type,
-                          render_type);
-  path_points_.clear();
-}
 
-void CPDF_StreamContentParser::AddPathObjectFromPoints(
-    std::vector<CFX_Path::Point>& path_points,
-    CFX_FillRenderOptions::FillType path_clip_type,
-    CFX_FillRenderOptions::FillType fill_type,
-    RenderType render_type) {
-  if (path_points.empty()) {
+  if (path_points_.empty()) {
     return;
   }
 
-  if (path_points.size() == 1) {
-    if (path_clip_type != CFX_FillRenderOptions::FillType::kNoFill) {
+  const bool stroke = render_type == RenderType::kStroke;
+  const bool should_paint =
+      stroke || fill_type != CFX_FillRenderOptions::FillType::kNoFill;
+  const bool should_clip =
+      path_clip_type != CFX_FillRenderOptions::FillType::kNoFill;
+  if (!should_paint && !should_clip) {
+    return;
+  }
+
+  if (path_points_.size() == 1) {
+    if (should_clip) {
       CPDF_Path path;
       path.AppendRect(0, 0, 0, 0);
       cur_states_->mutable_clip_path().AppendPathWithAutoMerge(
@@ -1807,7 +1818,7 @@ void CPDF_StreamContentParser::AddPathObjectFromPoints(
       return;
     }
 
-    CFX_Path::Point& point = path_points.front();
+    CFX_Path::Point& point = path_points_.front();
     if (point.type_ != CFX_Path::Point::Type::kMove || !point.close_figure_ ||
         cur_states_->graph_state().GetLineCap() !=
             CFX_GraphStateData::LineCap::kRound) {
@@ -1819,50 +1830,46 @@ void CPDF_StreamContentParser::AddPathObjectFromPoints(
     // and closing the path. This should not apply to butt line cap or
     // projecting square line cap since they should not be rendered.
     point.close_figure_ = false;
-    path_points.emplace_back(point.point_, CFX_Path::Point::Type::kLine,
-                             /*close=*/true);
+    path_points_.emplace_back(point.point_, CFX_Path::Point::Type::kLine,
+                              /*close=*/true);
   }
 
-  if (path_points.back().IsTypeAndOpen(CFX_Path::Point::Type::kMove)) {
-    path_points.pop_back();
+  if (path_points_.back().IsTypeAndOpen(CFX_Path::Point::Type::kMove)) {
+    path_points_.pop_back();
   }
 
   // EmbedPDF(render-speedup): a painted path shares the last one's geometry
-  // when the points are bit-identical; the renderer reuses its coverage.
-  CFX_Matrix matrix =
-      cur_states_->current_transformation_matrix() * mt_content_to_user_;
-  bool bStroke = render_type == RenderType::kStroke;
-  const bool painted =
-      bStroke || fill_type != CFX_FillRenderOptions::FillType::kNoFill;
-
-  // Only painted paths share geometry: a clip-only path is transformed below,
+  // when the points are bit-identical; the renderer reuses its coverage. Only
+  // painted paths share geometry: a clip-only path is transformed below,
   // which a second reference would turn into a copy.
   CPDF_Path path;
-  if (painted && last_path_.HasRef() &&
-      HaveSamePoints(last_path_.GetPoints(), path_points)) {
+  if (should_paint && last_path_.HasRef() &&
+      HaveSamePoints(last_path_.GetPoints(), path_points_)) {
     path = last_path_;
   } else {
-    path.AppendPoints(path_points);
-    if (painted) {
+    path.AppendPoints(path_points_);
+    if (should_paint) {
       last_path_ = path;
     }
   }
 
-  if (painted) {
-    auto pPathObj = std::make_unique<CPDF_PathObject>(GetCurrentStreamIndex());
-    pPathObj->set_stroke(bStroke);
-    pPathObj->set_filltype(fill_type);
-    pPathObj->path() = path;
-    SetGraphicStates(pPathObj.get(), true, false, true);
+  CFX_Matrix matrix =
+      cur_states_->current_transformation_matrix() * mt_content_to_user_;
+  if (should_paint) {
+    auto path_obj = std::make_unique<CPDF_PathObject>(GetCurrentStreamIndex());
+    path_obj->set_stroke(stroke);
+    path_obj->set_filltype(fill_type);
+    path_obj->path() = path;
+    SetGraphicStates(path_obj.get(), true, false, true);
     // EmbedPDF(lean-page-objects): the path shares the last path's matrix
     // storage when the bits match.
     last_path_matrix_ = CPDF_PathObject::ShareMatrix(
         matrix, std::move(last_path_matrix_));
-    pPathObj->SetSharedPathMatrix(last_path_matrix_);
+    path_obj->SetSharedPathMatrix(last_path_matrix_);
     // EmbedPDF(page-residency): AppendObject() counts the object's size.
-    AppendObject(std::move(pPathObj));
+    AppendObject(std::move(path_obj));
   }
-  if (path_clip_type != CFX_FillRenderOptions::FillType::kNoFill) {
+  if (should_clip) {
     if (!matrix.IsIdentity()) {
       path.Transform(matrix);
     }

@@ -509,7 +509,7 @@ void ReportUnsupportedFeatures(const CPDF_Document* doc) {
   if (pStream) {
     CPDF_Metadata metadata(std::move(pStream));
     for (const UnsupportedFeature& feature : metadata.CheckForSharedForm()) {
-      RaiseUnsupportedError(static_cast<int>(feature));
+      RaiseUnsupportedError(pdfium::strict_cast<int>(feature));
     }
   }
 }

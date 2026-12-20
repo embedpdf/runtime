@@ -171,14 +171,14 @@ void sha256_process(CryptSha2Context* ctx,
   SHA_GET_UINT32(W[14], data, 56);
   SHA_GET_UINT32(W[15], data, 60);
 
-  uint32_t A = static_cast<uint32_t>(ctx->state[0]);
-  uint32_t B = static_cast<uint32_t>(ctx->state[1]);
-  uint32_t C = static_cast<uint32_t>(ctx->state[2]);
-  uint32_t D = static_cast<uint32_t>(ctx->state[3]);
-  uint32_t E = static_cast<uint32_t>(ctx->state[4]);
-  uint32_t F = static_cast<uint32_t>(ctx->state[5]);
-  uint32_t G = static_cast<uint32_t>(ctx->state[6]);
-  uint32_t H = static_cast<uint32_t>(ctx->state[7]);
+  uint32_t A = pdfium::truncated_cast<uint32_t>(ctx->state[0]);
+  uint32_t B = pdfium::truncated_cast<uint32_t>(ctx->state[1]);
+  uint32_t C = pdfium::truncated_cast<uint32_t>(ctx->state[2]);
+  uint32_t D = pdfium::truncated_cast<uint32_t>(ctx->state[3]);
+  uint32_t E = pdfium::truncated_cast<uint32_t>(ctx->state[4]);
+  uint32_t F = pdfium::truncated_cast<uint32_t>(ctx->state[5]);
+  uint32_t G = pdfium::truncated_cast<uint32_t>(ctx->state[6]);
+  uint32_t H = pdfium::truncated_cast<uint32_t>(ctx->state[7]);
   PS(A, B, C, D, E, F, G, H, W[0], 0x428A2F98);
   PS(H, A, B, C, D, E, F, G, W[1], 0x71374491);
   PS(G, H, A, B, C, D, E, F, W[2], 0xB5C0FBCF);
@@ -387,10 +387,11 @@ void CryptSha1Update(CryptSha1Context* context,
                 block_span.subspan(context->blkused));
     data = data.subspan(64 - context->blkused);
     for (int i = 0; i < 16; i++) {
-      wordblock[i] = (((uint32_t)context->block[i * 4 + 0]) << 24) |
-                     (((uint32_t)context->block[i * 4 + 1]) << 16) |
-                     (((uint32_t)context->block[i * 4 + 2]) << 8) |
-                     (((uint32_t)context->block[i * 4 + 3]) << 0);
+      wordblock[i] =
+          (pdfium::strict_cast<uint32_t>(context->block[i * 4 + 0]) << 24) |
+          (pdfium::strict_cast<uint32_t>(context->block[i * 4 + 1]) << 16) |
+          (pdfium::strict_cast<uint32_t>(context->block[i * 4 + 2]) << 8) |
+          (pdfium::strict_cast<uint32_t>(context->block[i * 4 + 3]) << 0);
     }
     SHATransform(context->h, wordblock);
     context->blkused = 0;

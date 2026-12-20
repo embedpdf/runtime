@@ -13,6 +13,7 @@
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
+#include "core/fxge/cfx_face.h"
 #include "core/fxge/fx_font.h"
 
 namespace {
@@ -132,17 +133,18 @@ WideString CPDF_SimpleFont::UnicodeFromCharCode(uint32_t charcode) const {
   return WideString(ret);
 }
 
-uint32_t CPDF_SimpleFont::CharCodeFromUnicode(wchar_t unicode) const {
+uint32_t CPDF_SimpleFont::CharCodeFromUnicode(uint32_t unicode) const {
   uint32_t ret = CPDF_Font::CharCodeFromUnicode(unicode);
-  if (ret) {
+  if (ret != kInvalidCharCode) {
     return ret;
   }
   return encoding_.CharCodeFromUnicode(unicode);
 }
 
-int CPDF_SimpleFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
+uint32_t CPDF_SimpleFont::GlyphFromCharCode(uint32_t charcode,
+                                            bool* pVertGlyph) {
   if (pVertGlyph) {
     *pVertGlyph = false;
   }
-  return -1;
+  return CFX_Face::kInvalidGlyphIndex;
 }

@@ -36,6 +36,7 @@
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/fx_string.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/scoped_set_insertion.h"
 #include "core/fxcrt/span.h"
 
@@ -113,27 +114,25 @@ std::vector<CrossRefStreamIndexEntry> GetCrossRefStreamIndices(
   std::vector<CrossRefStreamIndexEntry> indices;
   if (array) {
     for (size_t i = 0; i < array->size() / 2; i++) {
-      RetainPtr<const CPDF_Number> pStartNumObj = array->GetNumberAt(i * 2);
-      if (!pStartNumObj) {
+      RetainPtr<const CPDF_Number> start_num_obj = array->GetNumberAt(i * 2);
+      if (!start_num_obj) {
         continue;
       }
-
-      RetainPtr<const CPDF_Number> pCountObj = array->GetNumberAt(i * 2 + 1);
-      if (!pCountObj) {
+      auto start_num = pdfium::try_cast<uint32_t>(start_num_obj->GetInteger());
+      if (!start_num.has_value()) {
         continue;
       }
-
-      int nStartNum = pStartNumObj->GetInteger();
-      int nCount = pCountObj->GetInteger();
-      if (nStartNum < 0 || nCount <= 0) {
+      RetainPtr<const CPDF_Number> count_obj = array->GetNumberAt(i * 2 + 1);
+      if (!count_obj) {
         continue;
       }
-
-      indices.push_back(
-          {static_cast<uint32_t>(nStartNum), static_cast<uint32_t>(nCount)});
+      auto count = pdfium::try_cast<uint32_t>(count_obj->GetInteger());
+      if (!count.has_value() || count.value() == 0) {
+        continue;
+      }
+      indices.push_back({start_num.value(), count.value()});
     }
   }
-
   if (indices.empty()) {
     indices.push_back({0, size});
   }
@@ -218,19 +217,14 @@ bool CPDF_Parser::ParseFileVersion() {
   if (!syntax_->GetCharAt(5, ch)) {
     return false;
   }
-
-  wchar_t wch = static_cast<wchar_t>(ch);
-  if (FXSYS_IsDecimalDigit(wch)) {
-    file_version_ = FXSYS_DecimalCharToInt(wch) * 10;
+  if (FXSYS_IsDecimalDigit(pdfium::sign_cast<char>(ch))) {
+    file_version_ = FXSYS_DecimalCharToInt(pdfium::sign_cast<char>(ch)) * 10;
   }
-
   if (!syntax_->GetCharAt(7, ch)) {
     return false;
   }
-
-  wch = static_cast<wchar_t>(ch);
-  if (FXSYS_IsDecimalDigit(wch)) {
-    file_version_ += FXSYS_DecimalCharToInt(wch);
+  if (FXSYS_IsDecimalDigit(pdfium::sign_cast<char>(ch))) {
+    file_version_ += FXSYS_DecimalCharToInt(pdfium::sign_cast<char>(ch));
   }
   return true;
 }

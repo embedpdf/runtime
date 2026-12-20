@@ -80,11 +80,7 @@
 
 #ifdef _WIN32
 #include "third_party/skia/include/docs/SkXPSDocument.h"  // nogncheck
-#ifdef PDF_ENABLE_RUST_PNG
 #include "third_party/skia/include/encode/SkPngRustEncoder.h"  // nogncheck
-#else
-#include "third_party/skia/include/encode/SkPngEncoder.h"  // nogncheck
-#endif  // PDF_ENABLE_RUST_PNG
 #endif  // _WIN32
 
 #ifdef BUILD_WITH_CHROMIUM
@@ -1641,11 +1637,7 @@ bool PdfProcessor::ProcessPage(const int page_index) {
 
       SkXPS::Options xps_options;
       xps_options.pngEncoder = [](SkWStream* dst, const SkPixmap& src) {
-#ifdef PDF_ENABLE_RUST_PNG
         return SkPngRustEncoder::Encode(dst, src, {});
-#else
-        return SkPngEncoder::Encode(dst, src, {});
-#endif
       };
       sk_sp<SkDocument> document =
           SkXPS::MakeDocument(stream.get(), xps_factory, xps_options);
@@ -1911,7 +1903,7 @@ void Processor::ProcessPdf(const std::string& name,
 
 void ShowConfig() {
   std::string config;
-  [[maybe_unused]] auto append_config = [&config](const char* name) {
+  auto append_config = [&config](const char* name) {
     if (!config.empty()) {
       config += ',';
     }
@@ -1930,6 +1922,9 @@ void ShowConfig() {
 #ifdef PDF_ENABLE_ASAN
   append_config("ASAN");
 #endif
+#ifdef PDF_USE_AGG
+  append_config("AGG");
+#endif
 #ifdef PDF_USE_SKIA
   append_config("SKIA");
 #endif
@@ -1941,9 +1936,6 @@ void ShowConfig() {
 #endif
 #ifdef PDF_ENABLE_RUST_JPEG
   append_config("RUST_JPEG");
-#endif
-#ifdef PDF_ENABLE_RUST_PNG
-  append_config("RUST_PNG");
 #endif
   printf("%s\n", config.c_str());
 }

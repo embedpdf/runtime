@@ -31,6 +31,7 @@ thread-local | *::g_inline_rewrite_depth | The read-only guard (debug checks onl
 # --- Ours and PDFium's: shared, and why that is safe.
 atomic | *::g_next_write_generation | std::atomic: hands out transaction generations.
 atomic | *::g_held_bounds_generation | std::atomic: invalidates object-run bounds.
+atomic | *::g_entropy_source | std::atomic: the embedder's FPDF_SetEntropySource callback (upstream 8d5c0188b, S23).
 atomic | _MergedGlobals | mac, ios | Clang merges file-local globals into one symbol, hiding them. Oct 12 2026 (S3 clang roll): one, from HarfBuzz hb-ot-tag.cc, whose bss is three hb_atomic_t tag caches (last_tag_idx_*). Dec 13 2026 (S22 HarfBuzz roll): a second, from HarfBuzz hb-common.cc, whose bss is its two hb_atomic_t language-list pointers (langs, last_found_lang). Recheck which objects define it (nm -m obj/**/*.o) whenever its size changes or another one appears.
 test-only | *::g_object_groups_enabled | Only SetObjectGroupsEnabledForTesting writes it.
 test-only | *::g_specialized_loops_enabled | Only SetSpecializedLoopsEnabledForTesting writes it.
@@ -54,11 +55,11 @@ set-once | CStretchEngine::Expand1BppRow(*)::kBitsToBytes | linux, android | Ups
 # --- Third-party code, shared by design.
 third-party | std::__Cr::* | libc++: locale and facet state behind its own locks.
 third-party | guard variable for std::__Cr::* | libc++: initialization guards.
-third-party | *cxxabiv1::* | libc++abi.
-third-party | __cxa_*_handler | libc++abi: process-wide handlers.
-third-party | (anonymous namespace)::freelist | libc++abi fallback_malloc, behind heap_mutex.
-third-party | (anonymous namespace)::heap | libc++abi fallback_malloc, behind heap_mutex.
-third-party | (anonymous namespace)::heap_mutex | libc++abi fallback_malloc.
+third-party | *cxxabiv1::* | linux, android | libc++abi. Apple builds link the system libc++abi since the S23 build roll (buildtools asserts it), so it isn't in those libraries.
+third-party | __cxa_*_handler | linux, android | libc++abi: process-wide handlers.
+third-party | (anonymous namespace)::freelist | linux, android | libc++abi fallback_malloc, behind heap_mutex.
+third-party | (anonymous namespace)::heap | linux, android | libc++abi fallback_malloc, behind heap_mutex.
+third-party | (anonymous namespace)::heap_mutex | linux, android | libc++abi fallback_malloc.
 third-party | icu_[0-9]*::* | ICU: once-initialized data behind umtx; any ICU version namespace.
 third-party | (anonymous namespace)::g[A-Z]* | ICU: layout property tables, once-initialized.
 third-party | g[A-Z]* | ICU: data, directory and time zone state, once-initialized.
@@ -91,13 +92,14 @@ third-party | only_cleanup_pass_is_decoded | openjpeg: a one-time warning flag, 
 third-party | Cr_z_*_cpu_enable_* | zlib: CPU features, detected once (under cpu_check_inited_once).
 third-party | cpu_check_inited_once | linux, android, ios | zlib: the pthread_once flag of its CPU check.
 third-party | cpu_info_ | libyuv: CPU features, detected on first use; read and written with relaxed atomics, and every thread detects the same value.
+third-party | libyuv::detected_cpu_info_ | libyuv: the CPU features it detected, cached on first use with relaxed atomics; every thread detects the same value (Dec 17 2026 roll, S23).
 third-party | SkFibonacci47 | Skia path ops: a constant table.
 third-party | SkMatrix::I()::identity | Skia path ops: a constant.
 third-party | SkPath::PeekErrorSingleton()::gErrorSingleton | Skia path ops: a once-built singleton.
 third-party | SkPathData::PeekEmptySingleton()::gEmpty | Skia path ops: a once-built singleton.
 third-party | guard variable for SkPath*::Peek* | Skia path ops: initialization guards.
 third-party | next_pathdata_unique_id()::nextID | Skia path ops: an atomic counter.
-third-party | fast_float::detail::rounds_to_nearest()::fmin | fast_float: a volatile constant.
+third-party | *fast_float::detail::rounds_to_nearest*()::fmin | fast_float: a volatile constant (in a template since the Dec 17 2026 roll, S23).
 third-party | __dso_handle | linux | The C runtime (ELF): this library's handle for atexit, set when it loads.
 third-party | DW.ref.__gxx_personality_v0 | linux, android | The C++ runtime (ELF): the exception personality's address, set when the library loads.
 third-party | completed.0 | linux | The C runtime (ELF, crtstuff): set once, when the library's destructors run at unload.

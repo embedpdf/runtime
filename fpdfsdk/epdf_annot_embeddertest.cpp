@@ -404,7 +404,7 @@ bool AppearanceFontMapsUnicode(const CPDF_Dictionary* font_dict,
   }
 
   CPDF_ToUnicodeMap to_unicode_map(std::move(to_unicode));
-  return to_unicode_map.ReverseLookup(value) != 0;
+  return to_unicode_map.ReverseLookup(value) != CPDF_Font::kInvalidCharCode;
 }
 
 // |expect_subset|: the DEFAULT embedding policy subsets annotation text and
@@ -3546,9 +3546,10 @@ TEST_F(EPDFAnnotEmbedderTest, RegisteredLayoutFontAllocatesNoDocumentObject) {
     ASSERT_TRUE(layout.scratch);
     // It measures glyphs, found through the program's own cmap: a
     // TrueType program's glyph is its CID.
-    const int glyph = layout.font->GetFont()->GetFace()->GetCharIndex('A');
-    ASSERT_GT(glyph, 0);
-    EXPECT_GT(layout.font->GetCharWidth(static_cast<uint32_t>(glyph)), 0);
+    const uint32_t glyph =
+        layout.font->GetFont()->GetFace()->GetCharIndex('A');
+    ASSERT_GT(glyph, 0u);
+    EXPECT_GT(layout.font->GetCharWidth(glyph), 0);
     EXPECT_EQ(0u, layout.font->GetFontDict()->GetObjNum());
   }
   EXPECT_EQ(last_obj_before, cpdf_doc->GetLastObjNum());

@@ -193,13 +193,15 @@ source_set("test_support") {
     "../:pdfium_strict_config",
     "../:pdfium_noshorten_config",
   ]
+  public_deps = [
+    "../:pdfium_public_headers",
+    "../core/fxcrt",
+  ]
   deps = [
     ":fpdfsdk",
-    "../:pdfium_public_headers",
     "../core/fpdfapi/page",
     "../core/fpdfapi/parser",
     "../core/fpdfapi/render",
-    "../core/fxcrt",
     "../core/fxge",
     "../core/fxge:test_support",
   ]
@@ -208,6 +210,7 @@ source_set("test_support") {
 
 pdfium_unittest_source_set("unittests") {
   sources = [
+    "cpdfsdk_appstream_unittest.cpp",
     "cpdfsdk_helpers_unittest.cpp",
     "fpdf_catalog_unittest.cpp",
     "fpdf_doc_unittest.cpp",
@@ -218,6 +221,7 @@ pdfium_unittest_source_set("unittests") {
     ":fpdfsdk",
     "../:pdfium_public_headers",
     "../constants",
+    "../core/fpdfapi/page",
     "../core/fpdfapi/page:unit_test_support",
     "../core/fpdfapi/parser",
     "../core/fpdfapi/parser:unit_test_support",
