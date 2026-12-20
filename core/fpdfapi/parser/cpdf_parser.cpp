@@ -159,6 +159,63 @@ class ObjectsHolderStub final : public CPDF_Parser::ParsedObjectsHolder {
   bool TryInit() override { return true; }
 };
 
+// EmbedPDF(signatures): "%%EOF12 0 obj". A writer appended an update right
+// after a file that ended at its "%%EOF" (upstream's creator does, and ours
+// did). The marker still closes its revision, and the update's first object
+// starts right after it. Read word by word, the line is a comment: the walk
+// would lose that object and stop, and the file would have no revisions.
+//
+// Asked where the walk stands right after the offset of a "startxref" it
+// read, this returns where such a marker ends: the marker comes next, after
+// whitespace only, and an object's header follows it on its line. Only the
+// walk knows that "startxref" was a keyword and not text in a comment, so a
+// comment that starts like the marker ("%%EOF2026 draft", or "% startxref 1"
+// and then "%%EOF12 0 obj") stays a comment.
+std::optional<FX_FILESIZE> MarkerRunIntoObjectEnd(CPDF_SyntaxParser& syntax) {
+  FX_FILESIZE pos = syntax.GetPos();
+  uint8_t ch = 0;
+  auto skip = [&](auto matches) {
+    const FX_FILESIZE start = pos;
+    while (syntax.GetCharAt(pos, ch) && matches(ch)) {
+      ++pos;
+    }
+    return pos > start;
+  };
+  auto skip_keyword = [&](ByteStringView keyword) {
+    for (size_t i = 0; i < keyword.GetLength(); ++i) {
+      if (!syntax.GetCharAt(pos, ch) || ch != keyword[i]) {
+        return false;
+      }
+      ++pos;
+    }
+    return true;
+  };
+  auto is_percent = [](uint8_t c) { return c == '%'; };
+  auto is_digit = [](uint8_t c) {
+    return FXSYS_IsDecimalDigit(static_cast<char>(c));
+  };
+  auto is_blank = [](uint8_t c) {
+    return PDFCharIsWhitespace(c) && !PDFCharIsLineEnding(c);
+  };
+
+  skip(PDFCharIsWhitespace);
+  // The marker as CPDF_SyntaxParser::RecordingToNextWord() reads it: one or
+  // more '%', then "EOF".
+  if (!skip(is_percent) || !skip_keyword("EOF")) {
+    return std::nullopt;
+  }
+  const FX_FILESIZE marker_end = pos;
+  if (!skip(is_digit) || !skip(is_blank) || !skip(is_digit) ||
+      !skip(is_blank) || !skip_keyword("obj")) {
+    return std::nullopt;
+  }
+  if (syntax.GetCharAt(pos, ch) && !PDFCharIsWhitespace(ch) &&
+      !PDFCharIsDelimiter(ch)) {
+    return std::nullopt;
+  }
+  return marker_end;
+}
+
 }  // namespace
 
 CPDF_Parser::CPDF_Parser(ParsedObjectsHolder* holder)
@@ -1479,6 +1536,20 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
   std::vector<unsigned int> trailer_ends;
   syntax_->SetTrailerEnds(&trailer_ends);
 
+  // EmbedPDF(signatures): reads the offset after a "startxref" the walk read,
+  // and a marker run into the next update's first object after it. See
+  // MarkerRunIntoObjectEnd().
+  auto read_startxref_offset = [&] {
+    const CPDF_SyntaxParser::WordResult offset = syntax_->GetNextWord();
+    if (!offset.is_number || offset.word.IsEmpty()) {
+      return;
+    }
+    if (std::optional<FX_FILESIZE> end = MarkerRunIntoObjectEnd(*syntax_)) {
+      trailer_ends.push_back(static_cast<unsigned int>(*end));
+      syntax_->SetPos(*end);
+    }
+  };
+
   // Traverse the document.
   syntax_->SetPos(0);
   while (true) {
@@ -1504,7 +1575,8 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
     } else if (word_result.word == "trailer") {
       syntax_->GetObjectBody(nullptr);
     } else if (word_result.word == "startxref") {
-      syntax_->GetNextWord();
+      // EmbedPDF(signatures): see read_startxref_offset.
+      read_startxref_offset();
     } else if (word_result.word == "xref") {
       while (true) {
         word_result = syntax_->GetNextWord();
@@ -1512,7 +1584,8 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
           break;
         }
       }
-      syntax_->GetNextWord();
+      // EmbedPDF(signatures): see read_startxref_offset.
+      read_startxref_offset();
     } else {
       break;
     }
