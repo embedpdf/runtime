@@ -446,81 +446,10 @@ enum class EofState {
   kInvalid,
 };
 
-// EmbedPDF(signatures): whether the bytes before |pos| are "startxref", its
-// offset and then only whitespace: what stands before the "%%EOF" that closes
-// a revision.
-bool CPDF_SyntaxParser::FollowsStartXRef(FX_FILESIZE pos) {
-  const ByteStringView keyword("startxref");
-  uint8_t ch = 0;
-  auto previous_is = [&](auto matches) {
-    return pos > 0 && GetCharAtBackward(pos - 1, &ch) && matches(ch);
-  };
-  auto is_digit = [](uint8_t c) {
-    return FXSYS_IsDecimalDigit(static_cast<char>(c));
-  };
-  while (previous_is(PDFCharIsWhitespace)) {
-    --pos;
-  }
-  const FX_FILESIZE offset_end = pos;
-  while (previous_is(is_digit)) {
-    --pos;
-  }
-  const FX_FILESIZE offset_start = pos;
-  while (previous_is(PDFCharIsWhitespace)) {
-    --pos;
-  }
-  if (offset_start == offset_end || pos == offset_start) {
-    return false;
-  }
-  for (size_t i = keyword.GetLength(); i > 0; --i) {
-    const uint8_t letter = keyword[i - 1];
-    if (!previous_is([letter](uint8_t c) { return c == letter; })) {
-      return false;
-    }
-    --pos;
-  }
-  return pos == 0 || previous_is(PDFCharIsWhitespace) ||
-         previous_is(PDFCharIsDelimiter);
-}
-
-// EmbedPDF(signatures): whether an indirect object's header starts at |pos|
-// and stays on its line: a number, a generation and "obj".
-bool CPDF_SyntaxParser::IsObjectHeaderAt(FX_FILESIZE pos) {
-  uint8_t ch = 0;
-  auto skip = [&](auto matches) {
-    const FX_FILESIZE start = pos;
-    while (GetCharAt(pos, ch) && matches(ch)) {
-      ++pos;
-    }
-    return pos > start;
-  };
-  auto is_digit = [](uint8_t c) {
-    return FXSYS_IsDecimalDigit(static_cast<char>(c));
-  };
-  auto is_blank = [](uint8_t c) {
-    return PDFCharIsWhitespace(c) && !PDFCharIsLineEnding(c);
-  };
-  if (!skip(is_digit) || !skip(is_blank) || !skip(is_digit) ||
-      !skip(is_blank)) {
-    return false;
-  }
-  const ByteStringView keyword("obj");
-  for (size_t i = 0; i < keyword.GetLength(); ++i) {
-    if (!GetCharAt(pos, ch) || ch != keyword[i]) {
-      return false;
-    }
-    ++pos;
-  }
-  return !GetCharAt(pos, ch) || PDFCharIsWhitespace(ch) ||
-         PDFCharIsDelimiter(ch);
-}
-
 void CPDF_SyntaxParser::RecordingToNextWord() {
   DCHECK(trailer_ends_);
 
   EofState eof_state = EofState::kInitial;
-  // EmbedPDF(signatures): where the comment being read starts (below).
-  FX_FILESIZE comment_start = 0;
   // Find the first character which is neither whitespace, nor part of a
   // comment.
   while (true) {
@@ -539,8 +468,6 @@ void CPDF_SyntaxParser::RecordingToNextWord() {
       case EofState::kInitial:
         if (!PDFCharIsWhitespace(ch)) {
           eof_state = ch == '%' ? EofState::kPercent : EofState::kNonPercent;
-          // EmbedPDF(signatures): see the marker run into an object, below.
-          comment_start = pos_ - 1;
         }
         break;
       case EofState::kNonPercent:
@@ -570,23 +497,6 @@ void CPDF_SyntaxParser::RecordingToNextWord() {
         // If we now have a \r, that's not followed by a \n, so both are OK.
         if (ch == '\r' || ch == '\n') {
           trailer_ends_->push_back(pos_);
-        } else if (IsObjectHeaderAt(pos_ - 1) &&
-                   FollowsStartXRef(comment_start)) {
-          // EmbedPDF(signatures): "%%EOF12 0 obj". A writer appended an
-          // update right after a file that ended at its "%%EOF" (upstream's
-          // creator does, and so did ours). The marker still closes its
-          // revision, which ends here, and the digit starts the update's
-          // first object: it is the next word, not the rest of a comment.
-          // Without this the walk loses that object, stops, and the file has
-          // no revisions at all.
-          // Only the marker of a revision is read this way: it follows
-          // "startxref" and its offset, and an object's header follows it.
-          // Any other comment that starts like the marker ("%%EOF2026 draft",
-          // "%%EOF12") stays a comment: cut short, its rest would be read as
-          // words and stop the walk.
-          trailer_ends_->push_back(pos_ - 1);
-          eof_state = EofState::kNonPercent;
-          break;
         }
         eof_state = EofState::kInvalid;
         break;

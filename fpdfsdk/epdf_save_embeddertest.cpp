@@ -47,6 +47,7 @@
 #include "public/cpp/fpdf_scopers.h"
 #include "public/epdf_annot.h"
 #include "public/epdf_layer.h"
+#include "public/epdf_signature.h"
 #include "public/epdf_view.h"
 #include "public/fpdf_annot.h"
 #include "public/fpdf_edit.h"
@@ -835,6 +836,60 @@ TEST_F(EPDFSaveEmbedderTest, UpdateAfterBareEofStartsOnItsOwnLine) {
       const auto model = AnalyzeSavedPdf(input + delta, nullptr, input.size());
       EXPECT_EQ((std::set<uint32_t>{3}), model.written);
     }
+  }
+}
+
+TEST_F(EPDFSaveEmbedderTest, UpdateRightAfterBareEofKeepsItsRevisions) {
+  // "%%EOF3 0 obj": what upstream's creator, and ours before it wrote a line
+  // ending, left after a file that ended at its "%%EOF". The walk over the
+  // file finds that marker right after the offset of the "startxref" it read,
+  // after a cross-reference table and after a stream alike, and the update's
+  // first object after it.
+  for (bool xref_stream : {false, true}) {
+    SCOPED_TRACE(xref_stream ? "cross-reference stream"
+                             : "cross-reference table");
+    std::string input = MakeGenerationDocument(0, xref_stream);
+    ASSERT_EQ("%%EOF\n", input.substr(input.size() - 6));
+    input.pop_back();
+    std::string saved;
+    {
+      embedpdf_test::ScopedTestDocument source(
+          embedpdf_test::LoadMemDocumentForTest(input.data(), input.size(),
+                                                nullptr));
+      ASSERT_TRUE(source);
+      CPDFDocumentFromFPDFDocument(source.get())
+          ->GetMutablePageDictionary(0)
+          ->SetNewFor<CPDF_Number>("Rotate", 90);
+      ClearString();
+      ASSERT_TRUE(FPDF_SaveAsCopy(source.get(), this, FPDF_INCREMENTAL));
+      saved = GetString();
+    }
+    ASSERT_EQ("\r\n3 ", saved.substr(input.size(), 4));
+
+    // The same bytes as an older writer left them: the line ending moves
+    // before the marker, so every offset in the file still holds.
+    std::string joined = saved;
+    joined.erase(input.size(), 2);
+    joined.insert(input.size() - 5, "\r\n");
+    ASSERT_EQ("\r\n%%EOF3 0 obj", joined.substr(input.size() - 5, 14));
+
+    embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+        joined.data(), joined.size(), nullptr));
+    ASSERT_TRUE(doc);
+    EXPECT_FALSE(CPDFDocumentFromFPDFDocument(doc.get())
+                     ->GetParser()
+                     ->xref_table_rebuilt());
+    ScopedFPDFPage page(FPDF_LoadPage(doc.get(), 0));
+    ASSERT_TRUE(page);
+    EXPECT_EQ(1, FPDFPage_GetRotation(page.get()));
+    // EXPECT, not ASSERT: the other kind of cross-reference still runs.
+    EXPECT_EQ(2, EPDFDoc_GetRevisionCount(doc.get()));
+    unsigned long long first_end = 0;
+    unsigned long long last_end = 0;
+    EXPECT_TRUE(EPDFDoc_GetRevision(doc.get(), 0, &first_end, nullptr));
+    EXPECT_TRUE(EPDFDoc_GetRevision(doc.get(), 1, &last_end, nullptr));
+    EXPECT_EQ(input.size() + 2, first_end);
+    EXPECT_EQ(joined.size(), last_end);
   }
 }
 

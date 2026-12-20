@@ -104,10 +104,6 @@ class CPDF_SyntaxParser {
 
   bool ReadBlockAt(FX_FILESIZE read_pos);
   bool GetCharAtBackward(FX_FILESIZE pos, uint8_t* ch);
-  // EmbedPDF(signatures): what RecordingToNextWord() asks of a "%%EOF" that an
-  // update was appended to with no line ending between them.
-  bool FollowsStartXRef(FX_FILESIZE pos);
-  bool IsObjectHeaderAt(FX_FILESIZE pos);
   WordType GetNextWordInternal();
   bool IsWholeWord(FX_FILESIZE startpos,
                    FX_FILESIZE limit,

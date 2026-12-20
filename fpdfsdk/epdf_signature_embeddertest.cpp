@@ -3568,13 +3568,16 @@ TEST_F(EPDFSignatureEmbedderTest, UpdateRightAfterBareEofKeepsItsRevisions) {
 }
 
 TEST_F(EPDFSignatureEmbedderTest, CommentStartingLikeBareEofStaysAComment) {
-  // "%%EOF" with a digit right after it ends a revision only where it follows
-  // "startxref" and its offset, and an object's header follows it. Anywhere
-  // else the line is a comment, whatever it goes on to say. Read as a marker
+  // "%%EOF" with a digit right after it ends a revision only right after the
+  // offset of a "startxref" the walk read as a keyword, and when an object's
+  // header follows it. Anywhere else the line is a comment, whatever it goes
+  // on to say, also after a comment that says "startxref". Read as a marker
   // it would be cut short and its rest read as words: the walk would stop
   // there and the file would have no revisions.
   for (const char* comment :
-       {"%%EOF2026 draft", "%%EOF12", "%EOF1", "%%EOF12 0 obj"}) {
+       {"%%EOF2026 draft", "%%EOF12", "%EOF1", "%%EOF12 0 obj",
+        "% startxref 123\n%%EOF12 0 obj", "%startxref\n% 123\n%%EOF12 0 obj",
+        "% startxref 123 %%EOF12 0 obj"}) {
     SCOPED_TRACE(comment);
     const RawPdf form = WithCommentBeforeXref(FormObjects(), comment);
     embedpdf_test::ScopedTestDocument doc = OpenRaw(form);
