@@ -310,7 +310,8 @@ bool PDFontSupportsUnicode(const RetainPtr<CPDF_Font>& font, uint16_t word) {
   }
 
   bool vert_glyph = false;
-  return font->GlyphFromCharCode(charcode, &vert_glyph) > 0;
+  const uint32_t glyph = font->GlyphFromCharCode(charcode, &vert_glyph);
+  return glyph != CFX_Face::kInvalidGlyphIndex && glyph != 0;
 }
 
 }  // namespace
@@ -1057,8 +1058,8 @@ uint32_t CPDF_AnnotFontMap::RichGlyphFor(int entry, uint32_t unicode) {
       if (!face) {
         return 0;
       }
-      const int glyph = face->GetCharIndex(unicode);
-      return glyph > 0 ? static_cast<uint32_t>(glyph) : 0;
+      const uint32_t glyph = face->GetCharIndex(unicode);
+      return glyph != CFX_Face::kInvalidGlyphIndex ? glyph : 0;
     }
     case Source::kStandard14:
     case Source::kDocumentFontDict: {

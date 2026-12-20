@@ -26,7 +26,7 @@ class CPDF_FaceBasedSimpleFont : public CPDF_SimpleFont {
   // CPDF_Font:
   int GetCharWidth(uint32_t charcode) override;
   FX_RECT GetCharBBox(uint32_t charcode) override;
-  int GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) override;
+  uint32_t GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) override;
   bool HasFontWidths() const override;
 
  protected:
@@ -41,7 +41,7 @@ class CPDF_FaceBasedSimpleFont : public CPDF_SimpleFont {
   void LoadCharWidths(const CPDF_Dictionary* font_desc);
 
   bool use_font_width_ = false;
-  std::array<uint16_t, kInternalTableSize> glyph_index_;
+  std::array<uint32_t, kInternalTableSize> glyph_index_;
   std::array<uint16_t, kInternalTableSize> char_width_;
   std::array<FX_RECT, kInternalTableSize> char_bbox_;
 };

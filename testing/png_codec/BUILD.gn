@@ -5,7 +5,10 @@
 import("../../pdfium.gni")
 import("../../testing/test.gni")
 
-if (pdf_enable_rust_png) {
+# EmbedPDF(rust-free-build): the test codec uses Rust's png crate only when
+# Rust is on; our builds have no Rust and keep upstream's libpng codec, which
+# upstream removed in e469786aa.
+if (enable_rust) {
   import("//build/rust/rust_static_library.gni")
 
   rust_static_library("png_codec_rust_ffi") {
@@ -27,7 +30,8 @@ source_set("png_codec") {
   sources = [ "png_codec.h" ]
   deps = []
 
-  if (pdf_enable_rust_png) {
+  # EmbedPDF(rust-free-build): see above.
+  if (enable_rust) {
     sources += [ "png_codec_rust.cpp" ]
     include_dirs = [ "$target_gen_dir/../.." ]
     deps += [

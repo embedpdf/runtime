@@ -1,4 +1,5 @@
 include_rules = [
+  # EmbedPDF(rust-free-build): the libpng codec stays.
   '+third_party/libpng',
   '+third_party/rust/png',
   '+third_party/zlib',

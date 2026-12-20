@@ -218,8 +218,9 @@ and the free list. Update sections (incremental saves) stay sparse.
 ### save-security
 **Rule.** Pending encryption settings belong to the document, not to a global. AES-256 encryption
 and password probing are ours. The file key, the `/U` and `/O` salts, every AES IV and every new
-half of the trailer's `/ID` come from `EPDF_FillSecureRandom`, the operating system's secure random
-source, never from `FX_Random` or `rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
+half of the trailer's `/ID` come from `EPDF_FillSecureRandom`: the embedder's source when it set one
+(`FPDF_SetEntropySource`) and it succeeds, else the operating system's secure random source, never
+`FX_Random`'s generator or `rand()`. When both fail, `EPDF_SetEncryption` or the save fails.
 In WebAssembly the source is the host's `crypto.getRandomValues`, reached through our own bridge
 that reports failure where Emscripten's `getentropy` aborts the module. On Android it is
 `arc4random_buf`, as on Apple: bionic has it at every API level, `getrandom` only from API 28.
@@ -227,13 +228,17 @@ that reports failure where Emscripten's `getentropy` aborts the module. On Andro
 Mersenne Twister with a 32-bit seed (time, pid and a stack address outside Windows): the public
 salts give the seed away, and with it a file key, without the password. A new `/ID` half is what
 keeps a signed revision's digest from confirming a guess at the document (see `signatures`). An
-abort skips the save's cleanup and ends in an exception instead of a failed save.
+abort skips the save's cleanup and ends in an exception instead of a failed save. An embedder that
+sets a source chose it, and gets the bytes the exported function says it gets (Bob, Dec 20 2026,
+S23).
 **Where.** `CPDF_Document` pending security, `fpdf_save.cpp`, `cpdf_security_handler.cpp`,
 `cpdf_crypto_handler.cpp`, `CPDF_Encryptor` and its callers in `cpdf_string.cpp` and
 `cpdf_stream.cpp`, `CPDF_Creator::InitID` (`AppendNewIDHalf`),
-`core/fxcrt/epdf_secure_random.{h,cpp}`.
+`core/fxcrt/epdf_secure_random.{h,cpp}`, `FX_Random::FillFromEntropySource`, the note on
+`FPDF_SetEntropySource` in `public/fpdfview.h`.
 **Guarded by.** Encrypted save embedder tests (`EncryptedSavesShareNoKeyOrSalts`),
-`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save. On iOS and Android,
+`epdf_secure_random_unittest.cpp` (the source first, the system when it fails), upstream's
+`FPDFViewEmbedderTest.SetEntropySource`; the thread soak's encrypted save. On iOS and Android,
 `run-target.sh` in the release workflow: two saves of a new document get different random `/ID`s,
 in a simulator and an emulator. No fork suite runs WebAssembly, so nothing here covers the
 bridge.
@@ -403,9 +408,10 @@ view of it in `cpdf_appearancegenerator_common.cpp` (`GetAnnotBorderStyleInfo`, 
 (`fork-pristine.txt`); `upstream-preview.py` lists new upstream callers of `CPDF_GenerateAP::`, and
 upstream's commits to its generator. `epdf_widget_drawing_embeddertest.cpp` for a button's icon;
 its `AButtonIsSharedAsTheFormFillerSharesIt` runs upstream's form filler on the same buttons and
-compares the two. `CPDFGenerateAPTest.BorderArrayDrawsAsBorderStyleForEveryKind` draws every kind
-that has a border from both keys; the border setters' tests are in `epdf_annot_embeddertest.cpp`
-(`ABorderCallThatChangesNothingWritesNothing`, `ASharedBorderStyleIsNotWrittenInto`). An inline
+compares the two. `CPDFAppearanceGeneratorTest.BorderArrayDrawsAsBorderStyleForEveryKind` draws
+every kind that has a border from both keys; the border setters' tests are in
+`epdf_annot_embeddertest.cpp` (`ABorderCallThatChangesNothingWritesNothing`,
+`ASharedBorderStyleIsNotWrittenInto`). An inline
 `/DR` font: `EPDFFormEmbedderTest.AFillMakesAnInlineFormFontAnObject` and
 `AnInlineFormFontBecomesAnObjectInATransaction`. The failure path is covered by
 `EPDFAnnotEmbedderTest.FailedFreeTextAppearanceKeepsFormFontInline`.
@@ -665,16 +671,21 @@ upstream fixes `:skia_opts`'s Android block or the certificate check, take their
 
 ### rust-free-build
 **Rule.** The runtime builds without Rust. `pdfium.gni` doesn't require `enable_rust` or
-`enable_rust_cxx`, PNG goes through libpng (`pdf_enable_rust_png` follows `enable_rust`, which our
-builds leave off), and `sync-deps.sh` doesn't check out the Rust toolchain (`checkout_rust`).
+`enable_rust_cxx`, `sync-deps.sh` doesn't check out the Rust toolchain (`checkout_rust`), and PNG
+goes through libpng, which we keep after upstream removed it (`e469786aa`, Dec 14 2026): the
+`third_party/libpng` DEPS entry (we roll it ourselves), the `//third_party:png` group, and the
+libpng test codec (`testing/png_codec`, used when `enable_rust` is off).
 **Why.** Upstream requires Rust since `f9199d7cd` (Dec 11 2026). `//build` has no Rust toolchain
 for wasm (`chromium_toolchain_supports_platform = !is_wasm`), and the musl targets build with GCC:
-taking the requirement stops `gn gen` for every target. Rust support is a plan of its own.
-**Where.** `pdfium.gni`, `scripts/embedpdf-runtime/sync-deps.sh`.
+taking the requirement stops `gn gen` for every target. Our PNG encoder (`CPDF_Image::SetPng`,
+`EPDF_PNG_EncodeRGBA`) and the test binaries' golden images need a PNG codec. Rust support is a
+plan of its own.
+**Where.** `pdfium.gni`, `DEPS`, `third_party/BUILD.gn` (`:png`), `testing/png_codec/`,
+`scripts/embedpdf-runtime/sync-deps.sh`.
 **Guarded by.** `release-libpdfium.yml`: every target runs `gn gen` with `enable_rust` unset.
-**When upstream touches this.** Upstream plans to remove libpng (crbug.com/458078747). When it
-does, or when another feature we build needs Rust, stop and ask: keeping the C++ code is a growing
-fork, adopting Rust a project.
+**When upstream touches this.** A new upstream target that needs Rust in a file our builds load
+is gated on `enable_rust`. When another feature we build needs Rust, stop and ask: keeping the C++
+code is a growing fork, adopting Rust a project.
 
 ### mobile-targets
 **Rule.** The iOS and Android libraries (`ios-arm64`, `ios-sim-arm64`, `android-arm64`,
@@ -691,8 +702,9 @@ floor can be lowered later without breaking an app, but not raised.
 `use_blink`: PDFium decodes JPEG with libjpeg_turbo, whose `BUILD.gn` asserts `use_blink`, and
 `//build` turns it off for iOS. Besides that, the arg only adds `-Wno-deprecated-declarations` and
 picks the test bundles' ICU data file: the library is byte-identical either way. `mac/build.patch`:
-its header padding lets packaging rewrite the install name; its other hunk (libc++abi hidden)
-changes no byte of the iOS library. `ios/build.patch` takes `{{framework_dirs}}` out of the swift
+its header padding lets packaging rewrite the install name. (Apple libraries link the system
+libc++abi since the S23 build roll, as Chromium's do; Chromium's libc++ stays inside.)
+`ios/build.patch` takes `{{framework_dirs}}` out of the swift
 tool's command: build commit 1bfb3b1e2 put it there for a `gn` change the pinned `gn` doesn't
 have, and no iOS `gn gen` runs with it.
 **Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `package-target.sh`,

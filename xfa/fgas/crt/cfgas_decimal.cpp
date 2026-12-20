@@ -15,13 +15,14 @@
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/fx_extension.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 
 namespace {
 
 constexpr int kDecimalScaleLimit = 0x1c;
 
 constexpr uint32_t Rshift32Bit(uint64_t x) {
-  return static_cast<uint32_t>(x >> 32);
+  return pdfium::truncated_cast<uint32_t>(x >> 32);
 }
 
 constexpr uint64_t Lshift32Bit(uint64_t x) {
@@ -59,42 +60,40 @@ inline uint8_t decimal_helper_div10_any(uint64_t nums[], uint8_t numcount) {
 inline void decimal_helper_mul10(uint64_t& phi, uint64_t& pmid, uint64_t& plo) {
   plo *= 0xA;
   pmid = pmid * 0xA + Rshift32Bit(plo);
-  plo = static_cast<uint32_t>(plo);
+  plo = pdfium::truncated_cast<uint32_t>(plo);
   phi = phi * 0xA + Rshift32Bit(pmid);
-  pmid = static_cast<uint32_t>(pmid);
+  pmid = pdfium::truncated_cast<uint32_t>(pmid);
 }
-
 
 inline void decimal_helper_normalize(uint64_t& phi,
                                      uint64_t& pmid,
                                      uint64_t& plo) {
   phi += Rshift32Bit(pmid);
-  pmid = static_cast<uint32_t>(pmid);
+  pmid = pdfium::truncated_cast<uint32_t>(pmid);
   pmid += Rshift32Bit(plo);
-  plo = static_cast<uint32_t>(plo);
+  plo = pdfium::truncated_cast<uint32_t>(plo);
   phi += Rshift32Bit(pmid);
-  pmid = static_cast<uint32_t>(pmid);
+  pmid = pdfium::truncated_cast<uint32_t>(pmid);
 }
 
 inline void decimal_helper_normalize_any(uint64_t nums[], uint8_t len) {
   UNSAFE_TODO({
     for (int i = len - 2; i > 0; i--) {
       nums[i + 1] += Rshift32Bit(nums[i]);
-      nums[i] = static_cast<uint32_t>(nums[i]);
+      nums[i] = pdfium::truncated_cast<uint32_t>(nums[i]);
     }
     for (int i = 0; i < len - 1; i++) {
       nums[i + 1] += Rshift32Bit(nums[i]);
-      nums[i] = static_cast<uint32_t>(nums[i]);
+      nums[i] = pdfium::truncated_cast<uint32_t>(nums[i]);
     }
   });
 }
-
 
 inline void decimal_helper_inc_any(uint64_t a[], uint8_t al) {
   UNSAFE_TODO({
     for (int i = 0; i < al; i++) {
       a[i]++;
-      if (static_cast<uint32_t>(a[i]) == a[i]) {
+      if (pdfium::truncated_cast<uint32_t>(a[i]) == a[i]) {
         return;
       }
       a[i] = 0;
@@ -116,17 +115,17 @@ inline void decimal_helper_raw_mul(uint64_t a[],
 
     for (int i = 0; i < al; i++) {
       for (int j = 0; j < bl; j++) {
-        uint64_t m = static_cast<uint64_t>(a[i]) * b[j];
-        c[i + j] += static_cast<uint32_t>(m);
+        uint64_t m = a[i] * b[j];
+        c[i + j] += pdfium::truncated_cast<uint32_t>(m);
         c[i + j + 1] += Rshift32Bit(m);
       }
     }
     for (int i = 0; i < cl - 1; i++) {
       c[i + 1] += Rshift32Bit(c[i]);
-      c[i] = static_cast<uint32_t>(c[i]);
+      c[i] = pdfium::truncated_cast<uint32_t>(c[i]);
     }
     for (int i = 0; i < cl; i++) {
-      c[i] = static_cast<uint32_t>(c[i]);
+      c[i] = pdfium::truncated_cast<uint32_t>(c[i]);
     }
   });
 }
@@ -163,10 +162,9 @@ inline void decimal_helper_shrinkintorange(uint64_t a[],
 CFGAS_Decimal::CFGAS_Decimal() = default;
 
 CFGAS_Decimal::CFGAS_Decimal(uint64_t val)
-    : mid_(static_cast<uint32_t>(Rshift32Bit(val))),
-      lo_(static_cast<uint32_t>(val)) {}
+    : mid_(Rshift32Bit(val)), lo_(pdfium::truncated_cast<uint32_t>(val)) {}
 
-CFGAS_Decimal::CFGAS_Decimal(uint32_t val) : lo_(static_cast<uint32_t>(val)) {}
+CFGAS_Decimal::CFGAS_Decimal(uint32_t val) : lo_(val) {}
 
 CFGAS_Decimal::CFGAS_Decimal(uint32_t lo,
                              uint32_t mid,
@@ -210,9 +208,9 @@ CFGAS_Decimal::CFGAS_Decimal(float val, uint8_t scale) {
 
   plo += FXSYS_roundf(newval);
   decimal_helper_normalize(phi, pmid, plo);
-  hi_ = static_cast<uint32_t>(phi);
-  mid_ = static_cast<uint32_t>(pmid);
-  lo_ = static_cast<uint32_t>(plo);
+  hi_ = pdfium::truncated_cast<uint32_t>(phi);
+  mid_ = pdfium::truncated_cast<uint32_t>(pmid);
+  lo_ = pdfium::truncated_cast<uint32_t>(plo);
   neg_ = val < 0 && IsNotZero();
   u_scale_ = scale;
 }
@@ -237,11 +235,11 @@ CFGAS_Decimal::CFGAS_Decimal(WideStringView str) {
       str = str.Substr(1);
       continue;
     }
-    if (!FXSYS_IsDecimalDigit(static_cast<wchar_t>(str.Front()))) {
+    if (!FXSYS_IsDecimalDigit(pdfium::sign_cast<wchar_t>(str.Front()))) {
       break;
     }
-    hi_ = hi_ * 0xA + Rshift32Bit(static_cast<uint64_t>(mid_) * 0xA);
-    mid_ = mid_ * 0xA + Rshift32Bit(static_cast<uint64_t>(lo_) * 0xA);
+    hi_ = hi_ * 0xA + Rshift32Bit(pdfium::strict_cast<uint64_t>(mid_) * 0xA);
+    mid_ = mid_ * 0xA + Rshift32Bit(pdfium::strict_cast<uint64_t>(lo_) * 0xA);
     lo_ = lo_ * 0xA + (str.Front() - '0');
     if (pointmet) {
       scale++;
@@ -286,9 +284,10 @@ float CFGAS_Decimal::ToFloat() const {
 }
 
 double CFGAS_Decimal::ToDouble() const {
-  constexpr double kPow32 = static_cast<double>(uint64_t{1} << 32);
-  double base = static_cast<double>(hi_) * kPow32 * kPow32 +
-                static_cast<double>(mid_) * kPow32 + static_cast<double>(lo_);
+  constexpr double kPow32 = pdfium::strict_cast<double>(uint64_t{1} << 32);
+  double base = pdfium::strict_cast<double>(hi_) * kPow32 * kPow32 +
+                pdfium::strict_cast<double>(mid_) * kPow32 +
+                pdfium::strict_cast<double>(lo_);
   return (neg_ ? -1 : 1) * base * pow(10.0, -u_scale_);
 }
 
@@ -306,9 +305,9 @@ void CFGAS_Decimal::SetScale(uint8_t newscale) {
       decimal_helper_mul10(phi, pmid, plo);
     }
 
-    hi_ = static_cast<uint32_t>(phi);
-    mid_ = static_cast<uint32_t>(pmid);
-    lo_ = static_cast<uint32_t>(plo);
+    hi_ = pdfium::truncated_cast<uint32_t>(phi);
+    mid_ = pdfium::truncated_cast<uint32_t>(pmid);
+    lo_ = pdfium::truncated_cast<uint32_t>(plo);
     neg_ = neg_ && IsNotZero();
     u_scale_ = newscale;
   } else {
@@ -327,9 +326,9 @@ void CFGAS_Decimal::SetScale(uint8_t newscale) {
       decimal_helper_div10(phi, pmid, plo);
     }
   }
-  hi_ = static_cast<uint32_t>(phi);
-  mid_ = static_cast<uint32_t>(pmid);
-  lo_ = static_cast<uint32_t>(plo);
+  hi_ = pdfium::truncated_cast<uint32_t>(phi);
+  mid_ = pdfium::truncated_cast<uint32_t>(pmid);
+  lo_ = pdfium::truncated_cast<uint32_t>(plo);
   neg_ = neg_ && IsNotZero();
   u_scale_ = newscale;
 }
@@ -347,8 +346,9 @@ CFGAS_Decimal CFGAS_Decimal::operator*(const CFGAS_Decimal& val) const {
   bool neg = neg_ ^ val.neg_;
   uint8_t scale = u_scale_ + val.u_scale_;
   decimal_helper_shrinkintorange(c, 6, 3, scale);
-  return CFGAS_Decimal(static_cast<uint32_t>(c[0]), static_cast<uint32_t>(c[1]),
-                       static_cast<uint32_t>(c[2]), neg, scale);
+  return CFGAS_Decimal(pdfium::truncated_cast<uint32_t>(c[0]),
+                       pdfium::truncated_cast<uint32_t>(c[1]),
+                       pdfium::truncated_cast<uint32_t>(c[2]), neg, scale);
 }
 
 void CFGAS_Decimal::DivBy10() {
@@ -361,9 +361,9 @@ void CFGAS_Decimal::DivBy10() {
   uint64_t tlo = lo_;
   uint8_t rem = decimal_helper_div10(thi, tmid, tlo);
   if (rem == 0) {
-    hi_ = static_cast<uint32_t>(thi);
-    mid_ = static_cast<uint32_t>(tmid);
-    lo_ = static_cast<uint32_t>(tlo);
+    hi_ = pdfium::truncated_cast<uint32_t>(thi);
+    mid_ = pdfium::truncated_cast<uint32_t>(tmid);
+    lo_ = pdfium::truncated_cast<uint32_t>(tlo);
     return;
   }
 
@@ -372,16 +372,16 @@ void CFGAS_Decimal::DivBy10() {
     return;
   }
 
-  hi_ = static_cast<uint32_t>(thi);
-  mid_ = static_cast<uint32_t>(tmid);
-  lo_ = static_cast<uint32_t>(tlo);
+  hi_ = pdfium::truncated_cast<uint32_t>(thi);
+  mid_ = pdfium::truncated_cast<uint32_t>(tmid);
+  lo_ = pdfium::truncated_cast<uint32_t>(tlo);
   if (rem >= 5) {
     uint64_t plo = lo_ + 1;
     uint64_t pmid = mid_ + Rshift32Bit(plo);
-    lo_ = static_cast<uint32_t>(plo);
+    lo_ = pdfium::truncated_cast<uint32_t>(plo);
     uint64_t phi = hi_ + Rshift32Bit(pmid);
-    mid_ = static_cast<uint32_t>(pmid);
-    hi_ = static_cast<uint32_t>(phi);
+    mid_ = pdfium::truncated_cast<uint32_t>(pmid);
+    hi_ = pdfium::truncated_cast<uint32_t>(phi);
   }
 }
 

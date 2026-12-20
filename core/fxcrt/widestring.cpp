@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <sstream>
+#include <string>
 
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
@@ -85,7 +86,7 @@ std::optional<size_t> GuessSizeForVSWPrintf(const wchar_t* pFormat,
     }
     if (iWidth == 0) {
       iWidth = StringToInt(view);
-      while (FXSYS_IsDecimalDigit(static_cast<wchar_t>(view.Front()))) {
+      while (FXSYS_IsDecimalDigit(pdfium::sign_cast<wchar_t>(view.Front()))) {
         view = view.Substr(1u);
       }
     }
@@ -101,7 +102,7 @@ std::optional<size_t> GuessSizeForVSWPrintf(const wchar_t* pFormat,
         view = view.Substr(1u);
       } else {
         iPrecision = StringToInt(view);
-        while (FXSYS_IsDecimalDigit(static_cast<wchar_t>(view.Front()))) {
+        while (FXSYS_IsDecimalDigit(pdfium::sign_cast<wchar_t>(view.Front()))) {
           view = view.Substr(1u);
         }
       }
@@ -326,10 +327,7 @@ static_assert(sizeof(WideString) <= sizeof(wchar_t*),
 
 // static
 WideString WideString::FormatInteger(int i) {
-  wchar_t wbuf[32];
-  // SAFTEY: 32 bytes accommodates biggest int representation plus NUL.
-  UNSAFE_BUFFERS(swprintf(wbuf, std::size(wbuf), L"%d", i));
-  return WideString(wbuf);
+  return WideString::FromASCII(ByteString::FormatInteger(i).AsStringView());
 }
 
 // static
@@ -517,9 +515,8 @@ bool WideString::operator<(WideStringView str) const {
   size_t len = GetLength();
   size_t other_len = str.GetLength();
 
-  // SAFETY: Comparison limited to minimum valid length of either argument.
-  int result = UNSAFE_BUFFERS(FXSYS_wmemcmp(c_str(), str.unterminated_c_str(),
-                                            std::min(len, other_len)));
+  int result = std::char_traits<CharType>::compare(
+      c_str(), str.unterminated_c_str(), std::min(len, other_len));
   return result < 0 || (result == 0 && len < other_len);
 }
 
@@ -774,9 +771,8 @@ int WideString::Compare(const WideString& str) const {
   size_t that_len = str.data_->data_length_;
   size_t min_len = std::min(this_len, that_len);
 
-  // SAFTEY: Comparison limited to minimum length of either argument.
-  int result = UNSAFE_BUFFERS(
-      FXSYS_wmemcmp(data_->string_, str.data_->string_, min_len));
+  int result = std::char_traits<CharType>::compare(data_->string_,
+                                                   str.data_->string_, min_len);
   if (result != 0) {
     return result;
   }
@@ -809,17 +805,9 @@ int WideString::GetInteger() const {
   return data_ ? StringToInt(data_->string_) : 0;
 }
 
-std::wostream& operator<<(std::wostream& os, const WideString& str) {
-  return os.write(str.c_str(), str.GetLength());
-}
-
 std::ostream& operator<<(std::ostream& os, const WideString& str) {
   os << str.ToUTF8();
   return os;
-}
-
-std::wostream& operator<<(std::wostream& os, WideStringView str) {
-  return os.write(str.unterminated_c_str(), str.GetLength());
 }
 
 std::ostream& operator<<(std::ostream& os, WideStringView str) {

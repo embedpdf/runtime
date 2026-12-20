@@ -9,11 +9,15 @@
 #include <stdint.h>
 
 #include <array>
+// EmbedPDF(thread-confined-globals): for the entropy source.
+#include <atomic>
 
 #include "build/build_config.h"
 #include "core/fxcrt/epdf_tls.h"
 #include "core/fxcrt/fx_string.h"
 #include "core/fxcrt/fx_system.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
+#include "core/fxcrt/span.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <wincrypt.h>
@@ -26,6 +30,10 @@ namespace {
 
 constexpr uint32_t kUpperMask = 0x80000000;
 constexpr uint32_t kLowerMask = 0x7fffffff;
+
+// EmbedPDF(thread-confined-globals): one callback for every thread, so it is
+// atomic: an embedder may set it while worker threads draw random numbers.
+std::atomic<FX_Random::EntropySource> g_entropy_source = nullptr;
 
 #if BUILDFLAG(IS_WIN)
 bool GenerateSeedFromCryptoRandom(uint32_t* seed) {
@@ -43,7 +51,7 @@ bool GenerateSeedFromCryptoRandom(uint32_t* seed) {
 uint32_t GenerateSeedFromEnvironment() {
   char stack_marker;
   uintptr_t stack_address = reinterpret_cast<uintptr_t>(&stack_marker);
-  uint32_t seed = ~static_cast<uint32_t>(stack_address >> 3);
+  uint32_t seed = ~pdfium::truncated_cast<uint32_t>(stack_address >> 3);
 #if BUILDFLAG(IS_WIN)
   SYSTEMTIME system_time;
   GetSystemTime(&system_time);
@@ -90,11 +98,35 @@ FX_Random::FX_Random(uint32_t seed) {
 FX_Random::~FX_Random() = default;
 
 // static
+void FX_Random::SetEntropySource(EntropySource source) {
+  // EmbedPDF(thread-confined-globals): an atomic store.
+  g_entropy_source.store(source);
+}
+
+// static
 void FX_Random::Fill(pdfium::span<uint32_t> buffer) {
+  if (buffer.empty()) {
+    return;
+  }
+  // EmbedPDF(thread-confined-globals): one atomic load, then the call.
+  const EntropySource entropy_source = g_entropy_source.load();
+  if (entropy_source) {
+    pdfium::span<uint8_t> bytes = pdfium::as_writable_byte_span(buffer);
+    if (entropy_source(bytes.data(), bytes.size())) {
+      return;
+    }
+  }
   FX_Random next_generator(GetNextGlobalSeed());
   for (uint32_t& val : buffer) {
     val = next_generator.Generate();
   }
+}
+
+// EmbedPDF(save-security): see the header.
+// static
+bool FX_Random::FillFromEntropySource(pdfium::span<uint8_t> buffer) {
+  const EntropySource entropy_source = g_entropy_source.load();
+  return entropy_source && entropy_source(buffer.data(), buffer.size());
 }
 
 uint32_t FX_Random::Generate() {

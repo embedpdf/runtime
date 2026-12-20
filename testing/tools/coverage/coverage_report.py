@@ -47,6 +47,12 @@ COVERAGE_TESTS = {
         TestSpec('run_corpus_tests.py', True, True, ['--render-oneshot']),
     'corpus_tests_reverse_byte_order':
         TestSpec('run_corpus_tests.py', True, True, ['--reverse-byte-order']),
+    'drawing_tests':
+        TestSpec('run_drawing_tests.py', True, False, []),
+    'drawing_tests_javascript_disabled':
+        TestSpec('run_drawing_tests.py', True, False, ['--disable-javascript']),
+    'drawing_tests_xfa_disabled':
+        TestSpec('run_drawing_tests.py', True, False, ['--disable-xfa']),
     'javascript_tests':
         TestSpec('run_javascript_tests.py', True, False, []),
     'javascript_tests_javascript_disabled':
@@ -193,9 +199,9 @@ class CoverageExecutor:
                                dry_run=dry_run,
                                env=env)
     features = set(output.strip().split(','))
-    # Hard-code AGG as always available because `pdfium_test --show-config`
-    # makes that assumption. TODO(crbug.com/576312222): Avoid hard-coding this.
-    renderers = ['agg']
+    renderers = []
+    if 'AGG' in features:
+      renderers.append('agg')
     if 'SKIA' in features:
       renderers.append('skia')
     return renderers

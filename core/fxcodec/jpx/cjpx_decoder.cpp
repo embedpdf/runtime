@@ -223,12 +223,12 @@ void sycc420_to_rgb(opj_image_t* img) {
   OPJ_UINT32 i = 0;
   OPJ_UINT32 j = 0;
   UNSAFE_TODO({
-    for (i = 0; i < (yh & ~(OPJ_UINT32)1); i += 2) {
+    for (i = 0; i < (yh & ~OPJ_UINT32{1}); i += 2) {
       ny = y + yw;
       nr = r + yw;
       ng = g + yw;
       nb = b + yw;
-      for (j = 0; j < (yw & ~(OPJ_UINT32)1); j += 2) {
+      for (j = 0; j < (yw & ~OPJ_UINT32{1}); j += 2) {
         sycc_to_rgb(offset, upb, *y, *cb, *cr, r, g, b);
         ++y;
         ++r;
@@ -366,7 +366,7 @@ void sycc422_to_rgb(opj_image_t* img) {
   UNSAFE_TODO({
     for (uint32_t i = 0; i < maxh; ++i) {
       OPJ_UINT32 j;
-      for (j = 0; j < (maxw & ~static_cast<OPJ_UINT32>(1)); j += 2) {
+      for (j = 0; j < (maxw & ~OPJ_UINT32{1}); j += 2) {
         sycc_to_rgb(offset, upb, *y++, *cb, *cr, r++, g++, b++);
         sycc_to_rgb(offset, upb, *y++, *cb++, *cr++, r++, g++, b++);
       }
@@ -694,6 +694,73 @@ bool CJPX_Decoder::Decode(pdfium::span<uint8_t> dest_buf,
         }
       }
     });
+  }
+  return true;
+}
+
+bool CJPX_Decoder::CanDecode1bpp() const {
+  if (!image_) {
+    return false;
+  }
+
+  const pdfium::span<const opj_image_comp_t> components =
+      components_span(image_.get());
+  if (components.size() != 1) {
+    return false;
+  }
+
+  const opj_image_comp_t& comp = components[0];
+  return comp.prec == 1 && comp.data && comp.w > 0 && comp.h > 0;
+}
+
+bool CJPX_Decoder::Decode1bpp(pdfium::span<uint8_t> dest_buf,
+                              uint32_t pitch) const {
+  if (!CanDecode1bpp()) {
+    return false;
+  }
+
+  const opj_image_comp_t& comp = components_span(image_.get())[0];
+  const uint32_t width = comp.w;
+  const uint32_t height = comp.h;
+  const std::optional<int> safe_width = pdfium::try_cast<int>(width);
+  if (!safe_width.has_value()) {
+    return false;
+  }
+
+  const std::optional<uint32_t> calculated_pitch =
+      fxge::CalculatePitch32(1, safe_width.value());
+  if (!calculated_pitch.has_value() || pitch < calculated_pitch.value()) {
+    return false;
+  }
+
+  FX_SAFE_SIZE_T total_dest_size = height;
+  total_dest_size *= pitch;
+  if (!total_dest_size.IsValid() ||
+      dest_buf.size() < total_dest_size.ValueOrDie()) {
+    return false;
+  }
+
+  FX_SAFE_SIZE_T num_pixels = width;
+  num_pixels *= height;
+  if (!num_pixels.IsValid()) {
+    return false;
+  }
+
+  // SAFETY: OpenJPEG allocates `comp.w * comp.h` samples in `comp.data`.
+  const pdfium::span<const OPJ_INT32> src_data =
+      UNSAFE_BUFFERS(pdfium::span(comp.data, num_pixels.ValueOrDie()));
+  // Unsigned 1-bit samples are {0, 1}; signed are {-1, 0}.
+  const OPJ_INT32 zero_threshold = comp.sgnd ? -1 : 0;
+  for (size_t row = 0; row < height; ++row) {
+    pdfium::span<uint8_t> dest_row = dest_buf.subspan(row * pitch, pitch);
+    std::ranges::fill(dest_row, 0);
+    pdfium::span<const OPJ_INT32> src_row =
+        src_data.subspan(row * width, width);
+    for (size_t col = 0; col < width; ++col) {
+      if (src_row[col] > zero_threshold) {
+        dest_row[col / 8] |= 0x80u >> (col % 8);
+      }
+    }
   }
   return true;
 }

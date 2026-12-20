@@ -25,7 +25,7 @@
 
 namespace {
 
-class CPDFGenerateAPTest : public TestWithPageModule {};
+class CPDFAppearanceGeneratorTest : public TestWithPageModule {};
 
 RetainPtr<CPDF_Array> MakeNumberArray(const std::vector<float>& values) {
   auto array = pdfium::MakeRetain<CPDF_Array>();
@@ -163,7 +163,7 @@ RetainPtr<CPDF_Dictionary> MakeSupportedAnnotDict(CPDF_Annot::Subtype subtype) {
 
 }  // namespace
 
-TEST_F(CPDFGenerateAPTest,
+TEST_F(CPDFAppearanceGeneratorTest,
        GenerateEphemeralSupportedAnnotAPDoesNotPersistGraphState) {
   static constexpr CPDF_Annot::Subtype kSupportedSubtypes[] = {
       CPDF_Annot::Subtype::CIRCLE,    CPDF_Annot::Subtype::FREETEXT,
@@ -195,7 +195,7 @@ TEST_F(CPDFGenerateAPTest,
   }
 }
 
-TEST_F(CPDFGenerateAPTest, GenerateEphemeralFreeTextAPDoesNotCreateAcroForm) {
+TEST_F(CPDFAppearanceGeneratorTest, GenerateEphemeralFreeTextAPDoesNotCreateAcroForm) {
   CPDF_TestDocument doc;
   doc.CreateNewDoc();
   auto annot_dict = MakeSupportedAnnotDict(CPDF_Annot::Subtype::FREETEXT);
@@ -283,7 +283,7 @@ ByteString GenerateFreeTextAPContent(CPDF_Dictionary* annot_dict) {
 // 32000-1 12.5.2), as a callout does: it draws exactly as the same width in
 // /BS does, frame and text plate alike. With neither, the border is the
 // default 1 pt.
-TEST_F(CPDFGenerateAPTest, FreeTextBorderWidthFromBorderArray) {
+TEST_F(CPDFAppearanceGeneratorTest, FreeTextBorderWidthFromBorderArray) {
   auto generate = [](std::optional<float> border_width,
                      std::optional<float> bs_width) {
     auto annot_dict = MakeFreeTextDict(CFX_FloatRect(0, 0, 100, 30));
@@ -317,7 +317,7 @@ TEST_F(CPDFGenerateAPTest, FreeTextBorderWidthFromBorderArray) {
 
 // Without /BS, a free text box's /Border dash array dashes its frame, as the
 // same pattern in /BS does (ISO 32000-1 12.5.2); an empty one draws solid.
-TEST_F(CPDFGenerateAPTest, FreeTextBorderDashFromBorderArray) {
+TEST_F(CPDFAppearanceGeneratorTest, FreeTextBorderDashFromBorderArray) {
   auto with_border = [](std::optional<std::vector<float>> dash) {
     auto annot_dict = MakeFreeTextDict(CFX_FloatRect(0, 0, 100, 30));
     SetBorderArray(annot_dict.Get(), 2, dash);
@@ -342,7 +342,7 @@ TEST_F(CPDFGenerateAPTest, FreeTextBorderDashFromBorderArray) {
 // A callout's border dash draws its leader, the leader's ending and its box
 // alike, from /BS or else /Border, as a line annotation's dash draws its line
 // and endings. The text's underlines then draw solid.
-TEST_F(CPDFGenerateAPTest, FreeTextCalloutBorderDash) {
+TEST_F(CPDFAppearanceGeneratorTest, FreeTextCalloutBorderDash) {
   auto callout = MakeCalloutDict();
   SetBorderStyle(callout.Get(), 1, std::vector<float>{3, 1});
   const ByteString dashed = GenerateFreeTextAPContent(callout.Get());
@@ -661,7 +661,7 @@ ByteString DrawBorderedKind(
 // draws with a border: a border kept in /Border [h v w [dash]] draws exactly
 // what the same border kept in /BS draws; with neither key the border is
 // solid and 1 wide; and beside a /BS, /Border is not read at all.
-TEST_F(CPDFGenerateAPTest, BorderArrayDrawsAsBorderStyleForEveryKind) {
+TEST_F(CPDFAppearanceGeneratorTest, BorderArrayDrawsAsBorderStyleForEveryKind) {
   const std::vector<float> pattern = {4, 2};
   for (const BorderedKindCase& kind_case : kBorderedKinds) {
     SCOPED_TRACE(kind_case.name);
@@ -719,7 +719,7 @@ TEST_F(CPDFGenerateAPTest, BorderArrayDrawsAsBorderStyleForEveryKind) {
   }
 }
 
-TEST_F(CPDFGenerateAPTest,
+TEST_F(CPDFAppearanceGeneratorTest,
        GeneratePersistentFreeTextAPAfterDefaultAppearanceColorUpdate) {
   CPDF_TestDocument doc;
   doc.CreateNewDoc();
@@ -739,7 +739,7 @@ TEST_F(CPDFGenerateAPTest,
   EXPECT_NE(0u, normal_stream->GetObjNum());
 }
 
-TEST_F(CPDFGenerateAPTest,
+TEST_F(CPDFAppearanceGeneratorTest,
        DefaultAppearanceColorUpdateEnsuresPersistentFontResource) {
   CPDF_TestDocument doc;
   doc.CreateNewDoc();
@@ -758,7 +758,7 @@ TEST_F(CPDFGenerateAPTest,
   EXPECT_TRUE(font_dict->KeyExist("Helv"));
 }
 
-TEST_F(CPDFGenerateAPTest, GenerateEphemeralAnnotAPDoesNotPersistHighlightAP) {
+TEST_F(CPDFAppearanceGeneratorTest, GenerateEphemeralAnnotAPDoesNotPersistHighlightAP) {
   CPDF_TestDocument doc;
   auto annot_dict = MakeAnnotDict("Highlight", CFX_FloatRect(0, 0, 100, 100));
   annot_dict->SetFor("QuadPoints",
@@ -776,21 +776,21 @@ TEST_F(CPDFGenerateAPTest, GenerateEphemeralAnnotAPDoesNotPersistHighlightAP) {
   EXPECT_FALSE(annot_dict->KeyExist(pdfium::annotation::kAP));
 }
 
-TEST_F(CPDFGenerateAPTest, TextMarkupAxisAlignedFastPathIsStable) {
+TEST_F(CPDFAppearanceGeneratorTest, TextMarkupAxisAlignedFastPathIsStable) {
   const ByteString content =
       GenerateTextMarkupAPContent("Highlight", CPDF_Annot::Subtype::HIGHLIGHT,
                                   {10, 20, 50, 20, 10, 10, 50, 10});
   EXPECT_TRUE(content.Contains("10 20 m 50 20 l 50 10 l 10 10 l h f\n"));
 }
 
-TEST_F(CPDFGenerateAPTest, HighlightUsesOrientedQuad) {
+TEST_F(CPDFAppearanceGeneratorTest, HighlightUsesOrientedQuad) {
   const ByteString content =
       GenerateTextMarkupAPContent("Highlight", CPDF_Annot::Subtype::HIGHLIGHT,
                                   {0, 10, 0, 20, 10, 10, 10, 20});
   EXPECT_TRUE(content.Contains("0 10 m 0 20 l 10 20 l 10 10 l h f\n"));
 }
 
-TEST_F(CPDFGenerateAPTest, LineMarkupUsesOrientedQuad) {
+TEST_F(CPDFAppearanceGeneratorTest, LineMarkupUsesOrientedQuad) {
   const std::vector<float> quad = {0, 10, 0, 20, 10, 10, 10, 20};
   const ByteString underline = GenerateTextMarkupAPContent(
       "Underline", CPDF_Annot::Subtype::UNDERLINE, quad);
@@ -806,14 +806,14 @@ TEST_F(CPDFGenerateAPTest, LineMarkupUsesOrientedQuad) {
       squiggly.Contains("8 10 m 10 12 l 8 14 l 10 16 l 8 18 l 10 20 l S\n"));
 }
 
-TEST_F(CPDFGenerateAPTest, MalformedTextMarkupFallsBackToAllCornerBounds) {
+TEST_F(CPDFAppearanceGeneratorTest, MalformedTextMarkupFallsBackToAllCornerBounds) {
   const ByteString content =
       GenerateTextMarkupAPContent("Highlight", CPDF_Annot::Subtype::HIGHLIGHT,
                                   {0, 10, 10, 0, 10, 10, 0, 0});
   EXPECT_TRUE(content.Contains("0 10 m 10 10 l 10 0 l 0 0 l h f\n"));
 }
 
-TEST_F(CPDFGenerateAPTest, GenerateEphemeralInkAPDoesNotInflateAnnotRect) {
+TEST_F(CPDFAppearanceGeneratorTest, GenerateEphemeralInkAPDoesNotInflateAnnotRect) {
   CPDF_TestDocument doc;
   auto annot_dict = MakeAnnotDict("Ink", CFX_FloatRect(0, 0, 10, 10));
 

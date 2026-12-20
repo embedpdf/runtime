@@ -83,7 +83,7 @@ size_t CPDF_Font::CountChar(ByteStringView pString) const {
 }
 
 #if BUILDFLAG(IS_APPLE)
-int CPDF_Font::GlyphFromCharCodeExt(uint32_t charcode) {
+uint32_t CPDF_Font::GlyphFromCharCodeExt(uint32_t charcode) {
   return GlyphFromCharCode(charcode, nullptr);
 }
 #endif
@@ -109,12 +109,13 @@ WideString CPDF_Font::UnicodeFromCharCode(uint32_t charcode) const {
   return to_unicode_map_ ? to_unicode_map_->Lookup(charcode) : WideString();
 }
 
-uint32_t CPDF_Font::CharCodeFromUnicode(wchar_t unicode) const {
+uint32_t CPDF_Font::CharCodeFromUnicode(uint32_t unicode) const {
   if (!to_unicode_loaded_) {
     LoadUnicodeMap();
   }
 
-  return to_unicode_map_ ? to_unicode_map_->ReverseLookup(unicode) : 0;
+  return to_unicode_map_ ? to_unicode_map_->ReverseLookup(unicode)
+                         : kInvalidCharCode;
 }
 
 bool CPDF_Font::HasFontWidths() const {
@@ -375,7 +376,7 @@ bool CPDF_Font::IsStandardFont() const {
 
 bool CPDF_Font::ShouldUseFont(uint32_t glyph_id, bool has_to_unicode) const {
   // Check for invalid glyph ID.
-  if (glyph_id == static_cast<uint32_t>(-1)) {
+  if (glyph_id == CFX_Face::kInvalidGlyphIndex) {
     return false;
   }
   if (IsEmbedded()) {
@@ -409,7 +410,7 @@ std::vector<TextCharPos> CPDF_Font::GetCharPosList(
   bool has_to_unicode = !!GetFontDict()->GetStreamFor("ToUnicode");
   for (size_t i = 0; i < char_codes.size(); ++i) {
     uint32_t char_code = char_codes[i];
-    if (char_code == static_cast<uint32_t>(-1)) {
+    if (char_code == kInvalidCharCode) {
       continue;
     }
 
@@ -426,7 +427,7 @@ std::vector<TextCharPos> CPDF_Font::GetCharPosList(
     uint32_t glyph_id = text_char_pos.glyph_index_;
 #if BUILDFLAG(IS_APPLE)
     text_char_pos.ext_gid_ = GlyphFromCharCodeExt(char_code);
-    glyph_id = text_char_pos.ext_gid_ != static_cast<uint32_t>(-1)
+    glyph_id = text_char_pos.ext_gid_ != CFX_Face::kInvalidGlyphIndex
                    ? text_char_pos.ext_gid_
                    : text_char_pos.glyph_index_;
 #endif
@@ -466,7 +467,8 @@ std::vector<TextCharPos> CPDF_Font::GetCharPosList(
             (pdf_glyph_width - font_glyph_width) * font_size / 2000.0f;
       } else if (pdf_glyph_width && font_glyph_width &&
                  pdf_glyph_width < font_glyph_width) {
-        scaling_factor = static_cast<float>(pdf_glyph_width) / font_glyph_width;
+        scaling_factor =
+            pdfium::strict_cast<float>(pdf_glyph_width) / font_glyph_width;
         text_char_pos.adjust_matrix_[0] = scaling_factor;
         text_char_pos.adjust_matrix_[1] = 0.0f;
         text_char_pos.adjust_matrix_[2] = 0.0f;
@@ -579,16 +581,17 @@ uint32_t CPDF_Font::FallbackFontFromCharcode(uint32_t charcode) {
   return 0;
 }
 
-int CPDF_Font::FallbackGlyphFromCharcode(int fallbackFont, uint32_t charcode) {
+uint32_t CPDF_Font::FallbackGlyphFromCharcode(int fallbackFont,
+                                              uint32_t charcode) {
   if (!fxcrt::IndexInBounds(font_fallbacks_, fallbackFont)) {
-    return -1;
+    return CFX_Face::kInvalidGlyphIndex;
   }
 
   WideString str = UnicodeFromCharCode(charcode);
   uint32_t unicode = !str.IsEmpty() ? str.Front() : charcode;
-  int glyph = font_fallbacks_[fallbackFont]->GetCharIndex(unicode);
+  uint32_t glyph = font_fallbacks_[fallbackFont]->GetCharIndex(unicode);
   if (glyph == 0) {
-    return -1;
+    return CFX_Face::kInvalidGlyphIndex;
   }
 
   return glyph;

@@ -1007,7 +1007,7 @@ bool CPDF_RenderStatus::ProcessType3Text(CPDF_TextObject* textobj,
 
   for (size_t iChar = 0; iChar < textobj->GetCharCodes().size(); ++iChar) {
     uint32_t charcode = textobj->GetCharCodes()[iChar];
-    if (charcode == static_cast<uint32_t>(-1)) {
+    if (charcode == CPDF_Font::kInvalidCharCode) {
       continue;
     }
 
@@ -1223,7 +1223,7 @@ void CPDF_RenderStatus::DrawTextPathWithPattern(const CPDF_TextObject* textobj,
     path.set_stroke(stroke);
     path.set_filltype(fill ? CFX_FillRenderOptions::FillType::kWinding
                            : CFX_FillRenderOptions::FillType::kNoFill);
-    path.path().Append(*pPath, &matrix);
+    path.path().Append(*pPath, matrix);
     path.SetPathMatrix(CFX_Matrix());
     ProcessPath(&path, mtObj2Device);
   }

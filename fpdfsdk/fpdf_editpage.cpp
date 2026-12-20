@@ -60,19 +60,19 @@
 namespace {
 
 static_assert(FPDF_PAGEOBJ_TEXT ==
-                  static_cast<int>(CPDF_PageObject::Type::kText),
+                  pdfium::strict_cast<int>(CPDF_PageObject::Type::kText),
               "FPDF_PAGEOBJ_TEXT/CPDF_PageObject::TEXT mismatch");
 static_assert(FPDF_PAGEOBJ_PATH ==
-                  static_cast<int>(CPDF_PageObject::Type::kPath),
+                  pdfium::strict_cast<int>(CPDF_PageObject::Type::kPath),
               "FPDF_PAGEOBJ_PATH/CPDF_PageObject::PATH mismatch");
 static_assert(FPDF_PAGEOBJ_IMAGE ==
-                  static_cast<int>(CPDF_PageObject::Type::kImage),
+                  pdfium::strict_cast<int>(CPDF_PageObject::Type::kImage),
               "FPDF_PAGEOBJ_IMAGE/CPDF_PageObject::IMAGE mismatch");
 static_assert(FPDF_PAGEOBJ_SHADING ==
-                  static_cast<int>(CPDF_PageObject::Type::kShading),
+                  pdfium::strict_cast<int>(CPDF_PageObject::Type::kShading),
               "FPDF_PAGEOBJ_SHADING/CPDF_PageObject::SHADING mismatch");
 static_assert(FPDF_PAGEOBJ_FORM ==
-                  static_cast<int>(CPDF_PageObject::Type::kForm),
+                  pdfium::strict_cast<int>(CPDF_PageObject::Type::kForm),
               "FPDF_PAGEOBJ_FORM/CPDF_PageObject::FORM mismatch");
 
 // EmbedPDF(reads-dont-write): any leaf of the page tree is a page here;
@@ -240,9 +240,9 @@ FPDF_BITMAP RenderTilingPatternToBitmap(CPDF_Pattern* pattern,
 
   // An uncolored pattern gets its color from the stroke/fill color operands.
   const CPDF_ColorState& color_state = page_obj->color_state();
-  const FX_COLORREF colorref =
-      use_stroke_color ? color_state.GetStrokeColorRef()
-                       : color_state.GetFillColorRef();
+  const FX_COLORREF colorref = use_stroke_color
+                                   ? color_state.GetStrokeColorRef()
+                                   : color_state.GetFillColorRef();
   // 0xFFFFFFFF is the unusable color, see FX_COLORREF.
   if (colorref == 0xFFFFFFFF) {
     return nullptr;
@@ -254,9 +254,8 @@ FPDF_BITMAP RenderTilingPatternToBitmap(CPDF_Pattern* pattern,
     return nullptr;
   }
   const CPDF_GeneralState& general_state = page_obj->general_state();
-  const float float_alpha = use_stroke_color
-                                ? general_state.GetStrokeAlpha()
-                                : general_state.GetFillAlpha();
+  const float float_alpha = use_stroke_color ? general_state.GetStrokeAlpha()
+                                             : general_state.GetFillAlpha();
   const int alpha = static_cast<int>(float_alpha * 255);
   if (!result_bitmap->CompositeMask(
           /*dest_left=*/0, /*dest_top=*/0, rect.Width(), rect.Height(),
@@ -285,9 +284,8 @@ FPDF_BITMAP GetRenderedPattern(FPDF_DOCUMENT document,
   }
 
   const CPDF_ColorState& color_state = object->color_state();
-  const CPDF_Color* color = use_stroke_color
-                                ? color_state.GetStrokeColor()
-                                : color_state.GetFillColor();
+  const CPDF_Color* color = use_stroke_color ? color_state.GetStrokeColor()
+                                             : color_state.GetFillColor();
   if (!color || !color->IsPattern()) {
     return nullptr;
   }
@@ -866,7 +864,7 @@ FPDFPageObjMark_RemoveParam(FPDF_PAGEOBJECT page_object,
 
 FPDF_EXPORT int FPDF_CALLCONV FPDFPageObj_GetType(FPDF_PAGEOBJECT page_object) {
   CPDF_PageObject* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
-  return pPageObj ? static_cast<int>(pPageObj->GetType())
+  return pPageObj ? pdfium::strict_cast<int>(pPageObj->GetType())
                   : FPDF_PAGEOBJ_UNKNOWN;
 }
 
@@ -1231,8 +1229,9 @@ FPDFPageObj_GetStrokeWidth(FPDF_PAGEOBJECT page_object, float* width) {
 FPDF_EXPORT int FPDF_CALLCONV
 FPDFPageObj_GetLineJoin(FPDF_PAGEOBJECT page_object) {
   auto* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
-  return pPageObj ? static_cast<int>(pPageObj->graph_state().GetLineJoin())
-                  : -1;
+  return pPageObj
+             ? pdfium::strict_cast<int>(pPageObj->graph_state().GetLineJoin())
+             : -1;
 }
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
@@ -1255,7 +1254,9 @@ FPDFPageObj_SetLineJoin(FPDF_PAGEOBJECT page_object, int line_join) {
 FPDF_EXPORT int FPDF_CALLCONV
 FPDFPageObj_GetLineCap(FPDF_PAGEOBJECT page_object) {
   auto* pPageObj = CPDFPageObjectFromFPDFPageObject(page_object);
-  return pPageObj ? static_cast<int>(pPageObj->graph_state().GetLineCap()) : -1;
+  return pPageObj
+             ? pdfium::strict_cast<int>(pPageObj->graph_state().GetLineCap())
+             : -1;
 }
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV

@@ -29,6 +29,7 @@
 /third_party/libc++abi/src
 /third_party/libunwind/src
 /third_party/libjpeg_turbo
+# EmbedPDF(rust-free-build): libpng stays.
 /third_party/libpng
 /third_party/libyuv
 /third_party/llvm

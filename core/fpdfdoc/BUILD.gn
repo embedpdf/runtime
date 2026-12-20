@@ -170,6 +170,7 @@ pdfium_unittest_source_set("unittests") {
     "cpdf_formfield_unittest.cpp",
     "cpdf_appearancegenerator_unittest.cpp",
     "cpdf_ink_curves_unittest.cpp",
+    "cpdf_generateap_unittest.cpp",
     "cpdf_iconfit_unittest.cpp",
     "cpdf_interactiveform_unittest.cpp",
     "cpdf_metadata_unittest.cpp",
@@ -194,6 +195,7 @@ pdfium_unittest_source_set("unittests") {
     "../fpdfapi/parser",
     "../fpdfapi/parser:unit_test_support",
     "../fpdfapi/render",
+    "../fxge",
   ]
   pdfium_root_dir = "../../"
 

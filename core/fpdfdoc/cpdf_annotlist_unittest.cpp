@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 #include <initializer_list>
+#include <iterator>
 #include <memory>
 
 #include "constants/annotation_common.h"

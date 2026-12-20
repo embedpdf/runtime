@@ -172,10 +172,11 @@ if (pdf_enable_freetype && pdf_bundle_freetype) {
       "//third_party/freetype/src/include/freetype/tttags.h",
       "//third_party/freetype/src/include/ft2build.h",
       "//third_party/freetype/src/src/base/ftbase.c",
-      # EmbedPDF: FT_Get_CID_* for CID-keyed CFF programs (glyph identities).
-      "//third_party/freetype/src/src/base/ftcid.c",
       "//third_party/freetype/src/src/base/ftbase.h",
       "//third_party/freetype/src/src/base/ftbitmap.c",
+
+      # EmbedPDF: FT_Get_CID_* for CID-keyed CFF programs (glyph identities).
+      "//third_party/freetype/src/src/base/ftcid.c",
       "//third_party/freetype/src/src/base/ftdebug.c",
       "//third_party/freetype/src/src/base/ftfstype.c",
       "//third_party/freetype/src/src/base/ftglyph.c",
@@ -491,22 +492,21 @@ source_set("fx_libopenjpeg") {
   deps = [ "../core/fxcrt" ]
 }
 
-if (!pdf_enable_rust_png) {
-  assert(
-      use_system_libpng || checkout_libpng,
-      "Cannot use bundled libpng without checkout_libpng. Enable pdf_enable_rust_png or use_system_libpng.")
+# EmbedPDF(rust-free-build): PNG goes through libpng, since our builds have no
+# Rust. Upstream removed this target in e469786aa.
+assert(use_system_libpng || checkout_libpng,
+       "Cannot use bundled libpng without checkout_libpng.")
 
-  config("system_libpng_config") {
-    libs = [ "png" ]
-    defines = [ "USE_SYSTEM_LIBPNG" ]
-  }
+config("system_libpng_config") {
+  libs = [ "png" ]
+  defines = [ "USE_SYSTEM_LIBPNG" ]
+}
 
-  group("png") {
-    if (use_system_libpng) {
-      public_configs = [ ":system_libpng_config" ]
-    } else {
-      public_deps = [ "//third_party/libpng" ]
-    }
+group("png") {
+  if (use_system_libpng) {
+    public_configs = [ ":system_libpng_config" ]
+  } else {
+    public_deps = [ "//third_party/libpng" ]
   }
 }
 

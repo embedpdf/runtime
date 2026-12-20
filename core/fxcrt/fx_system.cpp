@@ -14,6 +14,7 @@
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/epdf_tls.h"
 #include "core/fxcrt/fx_extension.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 
 namespace {
 
@@ -105,10 +106,10 @@ int FXSYS_roundf(float f) {
   if (isnan(f)) {
     return 0;
   }
-  if (f < static_cast<float>(std::numeric_limits<int>::min())) {
+  if (f < pdfium::strict_cast<float>(std::numeric_limits<int>::min())) {
     return std::numeric_limits<int>::min();
   }
-  if (f >= static_cast<float>(std::numeric_limits<int>::max())) {
+  if (f >= pdfium::strict_cast<float>(std::numeric_limits<int>::max())) {
     return std::numeric_limits<int>::max();
   }
   return static_cast<int>(round(f));
@@ -118,10 +119,10 @@ int FXSYS_round(double d) {
   if (isnan(d)) {
     return 0;
   }
-  if (d < static_cast<double>(std::numeric_limits<int>::min())) {
+  if (d < pdfium::strict_cast<double>(std::numeric_limits<int>::min())) {
     return std::numeric_limits<int>::min();
   }
-  if (d >= static_cast<double>(std::numeric_limits<int>::max())) {
+  if (d >= pdfium::strict_cast<double>(std::numeric_limits<int>::max())) {
     return std::numeric_limits<int>::max();
   }
   return static_cast<int>(round(d));
@@ -132,9 +133,6 @@ int32_t FXSYS_atoi(const char* str) {
 }
 uint32_t FXSYS_atoui(const char* str) {
   return FXSYS_StrToInt<uint32_t>(str);
-}
-int32_t FXSYS_wtoi(const wchar_t* str) {
-  return FXSYS_StrToInt<int32_t, wchar_t>(str);
 }
 int64_t FXSYS_atoi64(const char* str) {
   return FXSYS_StrToInt<int64_t, char>(str);

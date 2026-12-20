@@ -11,11 +11,11 @@
 #include <wctype.h>
 
 #include <array>
-#include <iterator>
 
 #include "build/build_config.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_system.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
 
 namespace fxjs {
@@ -82,7 +82,7 @@ double TimeFromYear(int y) {
 
 double TimeFromYearMonth(int y, int m) {
   const uint16_t month = IsLeapYear(y) ? kLeapDaysMonth[m] : kDaysMonth[m];
-  return TimeFromYear(y) + static_cast<double>(month) * 86400000;
+  return TimeFromYear(y) + pdfium::strict_cast<double>(month) * 86400000;
 }
 
 int Day(double t) {
@@ -127,7 +127,7 @@ int MonthFromTime(double t) {
   // Check for February onwards.
   static constexpr std::array<int, 11> kCumulativeDaysInMonths = {
       {59, 90, 120, 151, 181, 212, 243, 273, 304, 334, 365}};
-  for (size_t i = 0; i < std::size(kCumulativeDaysInMonths); ++i) {
+  for (size_t i = 0; i < kCumulativeDaysInMonths.size(); ++i) {
     if (day < kCumulativeDaysInMonths[i]) {
       return static_cast<int>(i) + 1;
     }
@@ -261,9 +261,9 @@ double FX_LocalTime(double d) {
 }
 
 double FX_MakeDay(int nYear, int nMonth, int nDate) {
-  double y = static_cast<double>(nYear);
-  double m = static_cast<double>(nMonth);
-  double dt = static_cast<double>(nDate);
+  double y = pdfium::strict_cast<double>(nYear);
+  double m = pdfium::strict_cast<double>(nMonth);
+  double dt = pdfium::strict_cast<double>(nDate);
   double ym = y + floor(m / 12);
   double mn = Mod(m, 12);
   double t = TimeFromYearMonth(static_cast<int>(ym), static_cast<int>(mn));
@@ -275,10 +275,10 @@ double FX_MakeDay(int nYear, int nMonth, int nDate) {
 }
 
 double FX_MakeTime(int nHour, int nMin, int nSec, int nMs) {
-  double h = static_cast<double>(nHour);
-  double m = static_cast<double>(nMin);
-  double s = static_cast<double>(nSec);
-  double milli = static_cast<double>(nMs);
+  double h = pdfium::strict_cast<double>(nHour);
+  double m = pdfium::strict_cast<double>(nMin);
+  double s = pdfium::strict_cast<double>(nSec);
+  double milli = pdfium::strict_cast<double>(nMs);
   return h * 3600000 + m * 60000 + s * 1000 + milli;
 }
 
@@ -431,7 +431,7 @@ ConversionStatus FX_ParseDateUsingFormat(const WideString& value,
               if (chars_to_skip == KMonthAbbreviationLength) {
                 const WideString month_str =
                     value.Substr(value_idx, KMonthAbbreviationLength);
-                for (size_t m = 0; m < std::size(kMonths); ++m) {
+                for (size_t m = 0; m < kMonths.size(); ++m) {
                   if (month_str.EqualsASCIINoCase(kMonths[m])) {
                     month = static_cast<int>(m) + 1;
                     format_idx += 3;
@@ -470,7 +470,7 @@ ConversionStatus FX_ParseDateUsingFormat(const WideString& value,
               if (chars_to_skip <= kLongestFullMonthLength) {
                 WideString month_str = value.Substr(value_idx, chars_to_skip);
                 month_str.MakeLower();
-                for (size_t m = 0; m < std::size(kFullMonths); ++m) {
+                for (size_t m = 0; m < kFullMonths.size(); ++m) {
                   auto full_month = WideString::FromASCII(kFullMonths[m]);
                   full_month.MakeLower();
                   if (full_month.Contains(month_str.AsStringView())) {

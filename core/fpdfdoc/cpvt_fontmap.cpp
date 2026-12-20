@@ -99,20 +99,15 @@ int32_t CPVT_FontMap::GetWordFontIndex(uint16_t word,
   return -1;
 }
 
-int32_t CPVT_FontMap::CharCodeFromUnicode(int32_t nFontIndex, uint16_t word) {
+uint32_t CPVT_FontMap::CharCodeFromUnicode(int32_t nFontIndex, uint16_t word) {
   // EmbedPDF(fonts): default implementation is equivalent to the old shared AP
   // path's direct pdf_font->CharCodeFromUnicode() call. The hook exists so
   // specialized font maps can return registered-font subset glyph ids.
   RetainPtr<CPDF_Font> font = GetPDFFont(nFontIndex);
   if (!font) {
-    return -1;
+    return CPDF_Font::kInvalidCharCode;
   }
-  uint32_t charcode = font->CharCodeFromUnicode(word);
-  if (charcode == CPDF_Font::kInvalidCharCode ||
-      !pdfium::IsValueInRangeForNumericType<int32_t>(charcode)) {
-    return -1;
-  }
-  return static_cast<int32_t>(charcode);
+  return font->CharCodeFromUnicode(word);
 }
 
 FX_Charset CPVT_FontMap::CharSetFromUnicode(uint16_t word,

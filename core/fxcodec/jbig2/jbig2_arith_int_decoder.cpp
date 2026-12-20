@@ -35,7 +35,7 @@ size_t RecursiveDecode(CJBig2_ArithDecoder* decoder,
                        std::vector<JBig2ArithCtx>* context,
                        int* prev,
                        size_t depth) {
-  static const size_t kDepthEnd = std::size(kArithIntDecodeData) - 1;
+  static constexpr size_t kDepthEnd = kArithIntDecodeData.size() - 1;
   if (depth == kDepthEnd) {
     return kDepthEnd;
   }
@@ -98,7 +98,7 @@ bool CJBig2_ArithIntDecoder::Decode(CJBig2_ArithDecoder* pArithDecoder,
 
 CJBig2_ArithIaidDecoder::CJBig2_ArithIaidDecoder(unsigned char SBSYMCODELENA)
     : SBSYMCODELEN(SBSYMCODELENA) {
-  iaid_.resize(static_cast<size_t>(1) << SBSYMCODELEN);
+  iaid_.resize(size_t{1} << SBSYMCODELEN);
 }
 
 CJBig2_ArithIaidDecoder::~CJBig2_ArithIaidDecoder() = default;

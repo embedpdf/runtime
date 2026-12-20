@@ -172,11 +172,11 @@ void WriteLineState(fxcrt::ostringstream& buf,
   }
   const CFX_GraphStateData::LineCap cap = state.GetLineCap();
   if (all || cap != CFX_GraphStateData::LineCap::kButt) {
-    buf << static_cast<int>(cap) << " J ";
+    buf << pdfium::strict_cast<int>(cap) << " J ";
   }
   const CFX_GraphStateData::LineJoin join = state.GetLineJoin();
   if (all || join != CFX_GraphStateData::LineJoin::kMiter) {
-    buf << static_cast<int>(join) << " j ";
+    buf << pdfium::strict_cast<int>(join) << " j ";
   }
   const float miter_limit = state.GetMiterLimit();
   if (all || miter_limit != 10.0f) {
@@ -1622,8 +1622,9 @@ void CPDF_PageContentGenerator::ProcessDefaultGraphics(
   // `0 0 0 RG 0 0 0 rg`): objects write their own colours, and content that
   // sets none keeps the colour it inherits.
   *buf << "1 w "
-       << static_cast<int>(CFX_GraphStateData::LineCap::kButt) << " J "
-       << static_cast<int>(CFX_GraphStateData::LineJoin::kMiter) << " j\n";
+       << pdfium::strict_cast<int>(CFX_GraphStateData::LineCap::kButt) << " J "
+       << pdfium::strict_cast<int>(CFX_GraphStateData::LineJoin::kMiter)
+       << " j\n";
   default_graphics_name_ = GetOrCreateDefaultGraphics();
   *buf << "/" << PDF_NameEncode(default_graphics_name_) << " gs ";
 }
@@ -1783,7 +1784,7 @@ void CPDF_PageContentGenerator::WriteInheritedTextState(
       WriteFloat(buf, state.GetFontSize()) << " Tf ";
     }
   }
-  buf << static_cast<int>(state.GetTextMode()) << " Tr ";
+  buf << pdfium::strict_cast<int>(state.GetTextMode()) << " Tr ";
   WriteFloat(buf, state.GetCharSpace()) << " Tc ";
   WriteFloat(buf, state.GetWordSpace()) << " Tw ";
 }
@@ -1798,7 +1799,7 @@ void CPDF_PageContentGenerator::WriteTextShowing(
     TextRenderingMode render_mode) {
   buf << "/" << PDF_NameEncode(font_name) << " ";
   WriteFloat(buf, text->GetFontSize()) << " Tf ";
-  buf << static_cast<int>(render_mode) << " Tr ";
+  buf << pdfium::strict_cast<int>(render_mode) << " Tr ";
 
   const float tc = text->GetCharSpace();
   const float tw = text->GetWordSpace();

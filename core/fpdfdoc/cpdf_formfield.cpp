@@ -30,6 +30,7 @@
 #include "core/fpdfdoc/cpdf_interactiveform.h"
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/containers/contains.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/stl_util.h"
 
 namespace {
@@ -81,7 +82,7 @@ WideString GetFieldNameComponent(const CPDF_Dictionary* dict) {
 
 // static
 std::optional<FormFieldType> CPDF_FormField::IntToFormFieldType(int value) {
-  if (value >= static_cast<int>(FormFieldType::kUnknown) &&
+  if (value >= pdfium::strict_cast<int>(FormFieldType::kUnknown) &&
       value < static_cast<int>(kFormFieldTypeCount)) {
     return static_cast<FormFieldType>(value);
   }
@@ -345,7 +346,7 @@ uint32_t CPDF_FormField::GetFieldFlags() const {
 
 void CPDF_FormField::SetFieldFlags(uint32_t dwFlags) {
   dict_->SetNewFor<CPDF_Number>(pdfium::form_fields::kFf,
-                                static_cast<int>(dwFlags));
+                                pdfium::sign_cast<int>(dwFlags));
 }
 
 // EmbedPDF(forms-model): the stored /V (or /DV) as text, without upstream's

@@ -41,7 +41,7 @@ declare_args() {
   pdf_use_partition_alloc = pdf_use_partition_alloc_override
 
   # Build PDFium to use AGG (fully supported).
-  pdf_use_agg = true
+  pdf_use_agg = pdf_use_agg_override
 
   # Build PDFium to use libyuv for SIMD pixel format conversions.
   pdf_use_libyuv = true
@@ -66,13 +66,6 @@ declare_args() {
   # PDFium doesn't depend on `libjpeg`.
   pdf_enable_rust_jpeg = pdf_enable_rust_jpeg_override
 
-  # Build PDFium with Rust-based PNG decoder and encoder.
-  # If enabled, it ensures that PDFium doesn't depend on `libpng`.
-  # TODO(crbug.com/458078747) Remove this variable and libpng support.
-  # EmbedPDF(rust-free-build): PNG goes through libpng unless Rust is on, and
-  # our builds have no Rust.
-  pdf_enable_rust_png = enable_rust
-
   # Build PDFium standalone. Now only controls whether the test binaries
   # are built. Most logic is conditioned by build_with_chromium.
   pdf_is_standalone = false
@@ -90,6 +83,7 @@ declare_args() {
   use_system_libopenjpeg2 = false
 
   # Don't build against bundled libpng.
+  # EmbedPDF(rust-free-build): libpng stays; upstream removed it in e469786aa.
   use_system_libpng = false
 
   # Don't build against bundled libtiff.
@@ -119,9 +113,6 @@ assert(
 
 assert(!pdf_bundle_freetype || pdf_enable_freetype,
        "pdf_bundle_freetype=true requires pdf_enable_freetype=true")
-
-assert(pdf_use_skia || pdf_enable_freetype,
-       "pdf_enable_freetype=true is required when building without Skia")
 
 # EmbedPDF(rust-free-build): the runtime builds without Rust, so upstream's
 # requirement of enable_rust and enable_rust_cxx is left out.

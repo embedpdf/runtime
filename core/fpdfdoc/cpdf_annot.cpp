@@ -1169,4 +1169,3 @@ bool CPDF_Annot::DrawInContext(CPDF_Page* pPage,
   context->AppendLayer(pForm, matrix);
   return true;
 }
-

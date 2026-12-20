@@ -41,8 +41,8 @@ void CPDF_Path::Transform(const CFX_Matrix& matrix) {
   ref_.GetPrivateCopy()->Transform(matrix);
 }
 
-void CPDF_Path::Append(const CFX_Path& path, const CFX_Matrix* pMatrix) {
-  ref_.GetPrivateCopy()->Append(path, pMatrix);
+void CPDF_Path::Append(const CFX_Path& path, const CFX_Matrix& matrix) {
+  ref_.GetPrivateCopy()->Append(path, &matrix);
 }
 
 void CPDF_Path::AppendFloatRect(const CFX_FloatRect& rect) {
@@ -55,18 +55,9 @@ void CPDF_Path::AppendRect(float left, float bottom, float right, float top) {
 
 void CPDF_Path::AppendPoint(const CFX_PointF& point,
                             CFX_Path::Point::Type type) {
-  // EmbedPDF(render-speedup): append in place, not through a temporary path.
   ref_.GetPrivateCopy()->AppendPoint(point, type);
 }
 
-void CPDF_Path::AppendPointAndClose(const CFX_PointF& point,
-                                    CFX_Path::Point::Type type) {
-  // EmbedPDF(render-speedup): append in place, not through a temporary path.
-  ref_.GetPrivateCopy()->AppendPointAndClose(point, type);
-}
-
-// EmbedPDF(render-speedup): the content parser appends a path's points at
-// once.
 void CPDF_Path::AppendPoints(pdfium::span<const CFX_Path::Point> points) {
   ref_.GetPrivateCopy()->AppendPoints(points);
 }

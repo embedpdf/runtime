@@ -110,8 +110,9 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessRect) {
                                CFX_Path::Point::Type::kLine);
   pPathObj->path().AppendPoint(CFX_PointF(5.2f, 3.78f),
                                CFX_Path::Point::Type::kLine);
-  pPathObj->path().AppendPointAndClose(CFX_PointF(0, 3.78f),
-                                       CFX_Path::Point::Type::kLine);
+  pPathObj->path().AppendPoint(CFX_PointF(0, 3.78f),
+                               CFX_Path::Point::Type::kLine);
+  pPathObj->path().ClosePath();
   buf.str("");
   TestProcessPath(&generator, &buf, pPathObj.get());
   EXPECT_EQ("q 0 0 5.2 3.78 re n Q\n", ByteString(buf));
@@ -140,8 +141,8 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessRect) {
                                CFX_Path::Point::Type::kLine);
   pPathObj->path().AppendPoint(CFX_PointF(0, 100),
                                CFX_Path::Point::Type::kLine);
-  pPathObj->path().AppendPointAndClose(CFX_PointF(0, 0),
-                                       CFX_Path::Point::Type::kLine);
+  pPathObj->path().AppendPoint(CFX_PointF(0, 0), CFX_Path::Point::Type::kLine);
+  pPathObj->path().ClosePath();
   buf.str("");
   TestProcessPath(&generator, &buf, pPathObj.get());
   EXPECT_EQ("q 0 0 100 100 re n Q\n", ByteString(buf));
@@ -154,8 +155,9 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessRect) {
                                CFX_Path::Point::Type::kLine);
   pPathObj->path().AppendPoint(CFX_PointF(100, 100),
                                CFX_Path::Point::Type::kLine);
-  pPathObj->path().AppendPointAndClose(CFX_PointF(0, 100),
-                                       CFX_Path::Point::Type::kLine);
+  pPathObj->path().AppendPoint(CFX_PointF(0, 100),
+                               CFX_Path::Point::Type::kLine);
+  pPathObj->path().ClosePath();
   buf.str("");
   TestProcessPath(&generator, &buf, pPathObj.get());
   EXPECT_EQ("q 0 0 100 100 re n Q\n", ByteString(buf));
@@ -211,9 +213,10 @@ TEST_F(CPDFPageContentGeneratorTest, Bug937) {
                                  CFX_Path::Point::Type::kBezier);
     pPathObj->path().AppendPoint(CFX_PointF(3.57f, 2.98f),
                                  CFX_Path::Point::Type::kBezier);
-    pPathObj->path().AppendPointAndClose(
+    pPathObj->path().AppendPoint(
         CFX_PointF(53.4f, 5000000000000000000.00000000000000004),
         CFX_Path::Point::Type::kBezier);
+    pPathObj->path().ClosePath();
     auto dummy_page_dict = pdfium::MakeRetain<CPDF_Dictionary>();
     auto pTestPage = pdfium::MakeRetain<CPDF_Page>(nullptr, dummy_page_dict);
     CPDF_PageContentGenerator generator(pTestPage.Get());
@@ -252,8 +255,9 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessPath) {
                                CFX_Path::Point::Type::kBezier);
   pPathObj->path().AppendPoint(CFX_PointF(11.84f, 12.96f),
                                CFX_Path::Point::Type::kBezier);
-  pPathObj->path().AppendPointAndClose(CFX_PointF(12, 13.64f),
-                                       CFX_Path::Point::Type::kBezier);
+  pPathObj->path().AppendPoint(CFX_PointF(12, 13.64f),
+                               CFX_Path::Point::Type::kBezier);
+  pPathObj->path().ClosePath();
 
   auto dummy_page_dict = pdfium::MakeRetain<CPDF_Dictionary>();
   auto pTestPage = pdfium::MakeRetain<CPDF_Page>(nullptr, dummy_page_dict);
@@ -274,8 +278,8 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessGraphics) {
   pPathObj->set_filltype(CFX_FillRenderOptions::FillType::kWinding);
   pPathObj->path().AppendPoint(CFX_PointF(1, 2), CFX_Path::Point::Type::kMove);
   pPathObj->path().AppendPoint(CFX_PointF(3, 4), CFX_Path::Point::Type::kLine);
-  pPathObj->path().AppendPointAndClose(CFX_PointF(5, 6),
-                                       CFX_Path::Point::Type::kLine);
+  pPathObj->path().AppendPoint(CFX_PointF(5, 6), CFX_Path::Point::Type::kLine);
+  pPathObj->path().ClosePath();
 
   static const std::vector<float> rgb = {0.5f, 0.7f, 0.35f};
   RetainPtr<CPDF_ColorSpace> pCS =
@@ -435,7 +439,8 @@ TEST_F(CPDFPageContentGeneratorTest, ProcessText) {
     pPath->AppendPoint(CFX_PointF(0, 0), CFX_Path::Point::Type::kMove);
     pPath->AppendPoint(CFX_PointF(5, 0), CFX_Path::Point::Type::kLine);
     pPath->AppendPoint(CFX_PointF(5, 4), CFX_Path::Point::Type::kLine);
-    pPath->AppendPointAndClose(CFX_PointF(0, 4), CFX_Path::Point::Type::kLine);
+    pPath->AppendPoint(CFX_PointF(0, 4), CFX_Path::Point::Type::kLine);
+    pPath->ClosePath();
     CPDF_ClipPath& clip_path = pTextObj->mutable_clip_path();
     clip_path.Emplace();
     clip_path.AppendPath(*pPath, CFX_FillRenderOptions::FillType::kEvenOdd);
