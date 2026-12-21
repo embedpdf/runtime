@@ -17,7 +17,6 @@
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_document.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
-#include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
 #include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
@@ -29,7 +28,6 @@
 #include "public/epdf_form.h"
 #include "public/epdf_layer.h"
 #include "public/epdf_save.h"
-#include "public/epdf_view.h"
 #include "public/fpdf_annot.h"
 #include "public/fpdf_doc.h"
 #include "public/fpdf_edit.h"
@@ -3664,16 +3662,15 @@ std::string FormStream(const std::string& data) {
 const char kOldBox[] = "q 0 0 1 rg 0 0 80 30 re f Q";
 const char kOldTextBox[] = "BT /F1 12 Tf 2 10 Td (Hi) Tj ET";
 
-// Boxes an older runtime drew: form XObjects without /Resources, on a page
-// that takes |pages_resources| from the /Pages node above it (by default
-// the font /F1, Courier, object 9). Signature fields with their widgets merged:
-// "plain" (4) and "shared" (5) show the same box (7), which names nothing;
-// "text" (6) shows one (8) that writes with /F1.
-RawPdf OldBoxes(const std::string& pages_resources = "/Resources<</Font<</F1 9 0 R>>>>") {
+// Boxes without /Resources, on a page that takes the font /F1 (9) from the
+// /Pages node above it. Signature fields with their widgets merged: "plain"
+// (4) and "shared" (5) show the same box (7), which names nothing, as an
+// older runtime drew it; "text" (6) shows one (8) that writes with /F1.
+RawPdf OldBoxes() {
   const std::string widget = " /Type/Annot /Subtype/Widget /F 4 /P 3 0 R ";
   return MakeRawPdf({
       "<</Type/Catalog /Pages 2 0 R /AcroForm<</Fields[4 0 R 5 0 R 6 0 R]>>>>",
-      "<</Type/Pages /Kids[3 0 R] /Count 1 " + pages_resources + ">>",
+      "<</Type/Pages /Kids[3 0 R] /Count 1 /Resources<</Font<</F1 9 0 R>>>>>>",
       "<</Type/Page /Parent 2 0 R /MediaBox[0 0 200 200] /Annots[4 0 R 5 0 R 6 0 R]>>",
       "<</FT/Sig /T(plain)" + widget + "/Rect[10 10 90 40] /AP<</N 7 0 R>>>>",
       "<</FT/Sig /T(shared)" + widget + "/Rect[10 50 90 80] /AP<</N 7 0 R>>>>",
@@ -3742,32 +3739,12 @@ TEST_F(EPDFSignatureEmbedderTest, SigningAnOldBoxGivesTheWidgetOneWithResources)
   EXPECT_FALSE(shared->GetDict()->KeyExist("Resources"));
 }
 
-// A box that writes with a font of its page's looked it up in the page's
-// resources. Its new stream holds a copy of them, which names the same font
-// object, so it draws as before.
-TEST_F(EPDFSignatureEmbedderTest, AnOldBoxNamingPageResourcesGetsACopyOfThem) {
-  // The page with its widgets, drawn from their appearances as the engine
-  // draws them.
-  auto rendered_page = [](FPDF_DOCUMENT doc) {
-    ScopedFPDFPage page(FPDF_LoadPage(doc, 0));
-    EXPECT_TRUE(page);
-    return page ? HashBitmap(RenderPageWithFlags(page.get(), nullptr,
-                                                 FPDF_ANNOT | EPDF_RENDER_WIDGETS)
-                                 .get())
-                : std::string();
-  };
+// A box that names a resource finds it in its page's, which an empty
+// /Resources of its own would hide: it keeps its stream.
+TEST_F(EPDFSignatureEmbedderTest, SigningABoxNamingPageResourcesLeavesIt) {
   const RawPdf raw = OldBoxes();
   embedpdf_test::ScopedTestDocument doc = OpenRaw(raw);
   ASSERT_TRUE(doc);
-  const std::string before = rendered_page(doc.get());
-  {
-    // The text is drawn in the page's font: without it, PDFium writes in
-    // Helvetica and the page looks different.
-    const RawPdf fontless_raw = OldBoxes("");
-    embedpdf_test::ScopedTestDocument fontless = OpenRaw(fontless_raw);
-    ASSERT_TRUE(fontless);
-    ASSERT_NE(before, rendered_page(fontless.get()));
-  }
   Sealed sealed;
   ASSERT_TRUE(SignField(doc.get(), 6, OldBoxPrepare(), &sealed));
 
@@ -3776,16 +3753,8 @@ TEST_F(EPDFSignatureEmbedderTest, AnOldBoxNamingPageResourcesGetsACopyOfThem) {
   ASSERT_TRUE(signed_doc);
   RetainPtr<const CPDF_Stream> box = NormalAppearanceOf(signed_doc.get(), 6);
   ASSERT_TRUE(box);
-  EXPECT_NE(8u, box->GetObjNum());
-  EXPECT_EQ(kOldTextBox, DataOf(box.Get()));
-  RetainPtr<const CPDF_Dictionary> resources = box->GetDict()->GetDictFor("Resources");
-  ASSERT_TRUE(resources);
-  RetainPtr<const CPDF_Dictionary> fonts = resources->GetDictFor("Font");
-  ASSERT_TRUE(fonts);
-  RetainPtr<const CPDF_Reference> font = ToReference(fonts->GetObjectFor("F1"));
-  ASSERT_TRUE(font);
-  EXPECT_EQ(9u, font->GetRefObjNum());
-  EXPECT_EQ(before, rendered_page(signed_doc.get()));
+  EXPECT_EQ(8u, box->GetObjNum());
+  EXPECT_FALSE(box->GetDict()->KeyExist("Resources"));
 }
 
 // A document timestamp, which may follow under any permission, changes

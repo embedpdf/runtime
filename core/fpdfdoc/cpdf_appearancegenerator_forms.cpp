@@ -1607,46 +1607,31 @@ void CPDF_AppearanceGenerator::GenerateBoxFormAP(CPDF_Document* doc,
 }
 
 // static
-RetainPtr<const CPDF_Stream>
-CPDF_AppearanceGenerator::NormalAppearanceWithoutResources(
-    const CPDF_Dictionary* annot_dict) {
+void CPDF_AppearanceGenerator::GiveBoxResources(CPDF_Document* doc,
+                                                uint32_t widget_objnum) {
+  RetainPtr<const CPDF_Dictionary> widget =
+      ToDictionary(doc->GetOrParseIndirectObject(widget_objnum));
   RetainPtr<const CPDF_Dictionary> ap =
-      annot_dict ? annot_dict->GetDictFor(pdfium::annotation::kAP) : nullptr;
-  RetainPtr<const CPDF_Stream> normal = ap ? ap->GetStreamFor("N") : nullptr;
-  return normal && !normal->GetDict()->GetDictFor("Resources") ? normal
-                                                               : nullptr;
-}
-
-// static
-bool CPDF_AppearanceGenerator::GiveNormalAppearanceResources(
-    CPDF_Document* doc,
-    CPDF_Dictionary* annot_dict,
-    const CPDF_Dictionary* page_resources) {
-  RetainPtr<const CPDF_Stream> old_stream =
-      NormalAppearanceWithoutResources(annot_dict);
-  if (!old_stream) {
-    return false;
+      widget ? widget->GetDictFor(pdfium::annotation::kAP) : nullptr;
+  RetainPtr<const CPDF_Stream> box = ap ? ap->GetStreamFor("N") : nullptr;
+  if (!box || box->GetDict()->GetDictFor("Resources")) {
+    return;
   }
-  // Without resources of its own, the drawing looked its names up in its
-  // page's. A copy of those keeps every name it uses where it was found.
-  auto content = pdfium::MakeRetain<CPDF_StreamAcc>(old_stream);
+  // A drawing that names a resource finds it in its page's: an empty
+  // dictionary of its own would hide it there.
+  auto content = pdfium::MakeRetain<CPDF_StreamAcc>(box);
   content->LoadAllDataFiltered();
-  const ResourceNamesByType names = GetResourceNamesInContent(
-      doc, content->GetSpan(), nullptr, page_resources);
-  const bool names_nothing = std::ranges::all_of(
-      names, [](const auto& type) { return type.second.empty(); });
-
-  RetainPtr<CPDF_Stream> stream = ToStream(old_stream->CloneForHolder(doc));
-  if (!stream) {
-    return false;
+  if (!GetResourceNamesInContent(doc, content->GetSpan(), nullptr, nullptr)
+           .empty()) {
+    return;
   }
-  stream->GetMutableDict()->SetFor(
-      "Resources", names_nothing || !page_resources
-                       ? pdfium::MakeRetain<CPDF_Dictionary>()
-                       : ToDictionary(page_resources->CloneForHolder(doc)));
+
+  RetainPtr<CPDF_Stream> stream = ToStream(box->CloneForHolder(doc));
+  stream->GetMutableDict()->SetNewFor<CPDF_Dictionary>("Resources");
   const uint32_t normal_obj_num = doc->AddIndirectObject(std::move(stream));
-  NameNormalAppearance(doc, annot_dict, {{ByteString(), normal_obj_num}});
-  return true;
+  NameNormalAppearance(
+      doc, ToDictionary(doc->GetMutableIndirectObject(widget_objnum)).Get(),
+      {{ByteString(), normal_obj_num}});
 }
 
 // static
