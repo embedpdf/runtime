@@ -72,9 +72,9 @@ ByteString GetPDFWordString(IPVT_FontMap* font_map,
   // EmbedPDF: route unicode-to-charcode mapping through IPVT_FontMap so
   // CPDF_AnnotFontMap can use registered fallback fonts and subset-local glyph
   // ids when generating FreeText appearance streams.
-  int32_t char_code = font_map->CharCodeFromUnicode(font_index, word);
-  if (char_code >= 0) {
-    pdf_font->AppendChar(&word_string, static_cast<uint32_t>(char_code));
+  const uint32_t char_code = font_map->CharCodeFromUnicode(font_index, word);
+  if (char_code != CPDF_Font::kInvalidCharCode) {
+    pdf_font->AppendChar(&word_string, char_code);
   }
   return word_string;
 }
@@ -113,7 +113,9 @@ ByteString StringFromFontNameAndSize(const ByteString& font_name,
                                      float font_size) {
   fxcrt::ostringstream font_stream;
   if (font_name.GetLength() > 0 && font_size > 0) {
-    font_stream << "/" << font_name << " ";
+    // Names are kept decoded; written after `/` they are encoded, as upstream
+    // does since 3bd31be0b.
+    font_stream << "/" << PDF_NameEncode(font_name) << " ";
     WriteFloat(font_stream, font_size) << " Tf\n";
   }
   return ByteString(font_stream);
@@ -128,7 +130,7 @@ ByteString DefaultAppearanceFontPart(const ByteString& font_name,
                                      float font_size) {
   fxcrt::ostringstream font_stream;
   if (font_name.GetLength() > 0 && font_size >= 0) {
-    font_stream << "/" << font_name << " ";
+    font_stream << "/" << PDF_NameEncode(font_name) << " ";
     WriteFloat(font_stream, font_size) << " Tf";
   }
   return ByteString(font_stream);

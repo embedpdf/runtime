@@ -24,7 +24,7 @@ class CPDF_Type1Font final : public CPDF_FaceBasedSimpleFont {
   // CPDF_Font:
   CPDF_Type1Font* AsType1Font() override;
 #if BUILDFLAG(IS_APPLE)
-  int GlyphFromCharCodeExt(uint32_t charcode) override;
+  uint32_t GlyphFromCharCodeExt(uint32_t charcode) override;
 #endif
 
   bool IsBase14Font() const { return base14_font_.has_value(); }
@@ -45,7 +45,7 @@ class CPDF_Type1Font final : public CPDF_FaceBasedSimpleFont {
   void SetExtGID(const char* name, uint32_t charcode);
   void CalcExtGID(uint32_t charcode);
 
-  std::array<uint16_t, kInternalTableSize> ext_gid_;
+  std::array<uint32_t, kInternalTableSize> ext_gid_;
 #endif
 
   std::optional<CFX_StandardFont::Index> base14_font_;

@@ -154,6 +154,9 @@ class CPDF_Creator final : public CPDF_WriteContext {
   bool IsClearMetadata(uint32_t objnum) const;
   // EmbedPDF(layer-save): refuses an offset an entry can't hold.
   bool CheckEmittedOffset(FX_FILESIZE offset);
+  // EmbedPDF(bug-fix): writes the line ending an update owes the file it is
+  // appended to (line_ending_owed_), before the update's first object.
+  bool StartUpdateOnOwnLine();
   // EmbedPDF(save-generations): the creator as CPDF_WriteContext, and
   // references written with their generations.
   uint32_t GetObjectGeneration(uint32_t object_number) const override;
@@ -195,6 +198,9 @@ class CPDF_Creator final : public CPDF_WriteContext {
   FailureReason failure_reason_ = FailureReason::kNone;
   // EmbedPDF(signatures): see RequireNewChangingID().
   bool require_new_changing_id_ = false;
+  // EmbedPDF(bug-fix): the file an update is appended to doesn't end in a
+  // line ending, and the update has written nothing yet.
+  bool line_ending_owed_ = false;
 };
 
 #endif  // CORE_FPDFAPI_EDIT_CPDF_CREATOR_H_

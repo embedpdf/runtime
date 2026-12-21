@@ -18,8 +18,8 @@
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/fx_safe_types.h"
-#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/notreached.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/ptr_util.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/zip.h"
@@ -77,7 +77,7 @@ void AdjustGlyphSpace(std::vector<TextGlyphPos>* pGlyphAndPos) {
 
     int space = safe_space.ValueOrDie();
     float space_f = next_origin_f - current_origin_f;
-    float error = fabs(space_f) - fabs(static_cast<float>(space));
+    float error = fabs(space_f) - fabs(pdfium::strict_cast<float>(space));
     if (error <= 0.5f) {
       continue;
     }
@@ -237,7 +237,7 @@ void DrawNormalTextHelper(const RetainPtr<CFX_DIBitmap>& bitmap,
             .subspan(static_cast<size_t>((start_col - left) * 3))
             .data();
     auto dest_span = bitmap->GetWritableScanline(dest_row).subspan(
-        static_cast<size_t>(start_col * bytes_per_pixel));
+        pdfium::strict_cast<size_t>(start_col * bytes_per_pixel));
     if (x_subpixel == 0) {
       for (int col = start_col; col < end_col; ++col) {
         if (normalize) {
@@ -687,8 +687,8 @@ bool CFX_RenderDevice::DrawPath(const CFX_Path& path,
         }
       }
       if (rect_i.Width() > width) {
-        if (rect_f.left - static_cast<float>(rect_i.left) >
-            static_cast<float>(rect_i.right) - rect_f.right) {
+        if (rect_f.left - pdfium::strict_cast<float>(rect_i.left) >
+            pdfium::strict_cast<float>(rect_i.right) - rect_f.right) {
           if (!pdfium::CheckAdd(rect_i.left, 1).AssignIfValid(&rect_i.left)) {
             return false;
           }
@@ -699,8 +699,8 @@ bool CFX_RenderDevice::DrawPath(const CFX_Path& path,
         }
       }
       if (rect_i.Height() > height) {
-        if (rect_f.top - static_cast<float>(rect_i.top) >
-            static_cast<float>(rect_i.bottom) - rect_f.bottom) {
+        if (rect_f.top - pdfium::strict_cast<float>(rect_i.top) >
+            pdfium::strict_cast<float>(rect_i.bottom) - rect_f.bottom) {
           if (!pdfium::CheckAdd(rect_i.top, 1).AssignIfValid(&rect_i.top)) {
             return false;
           }
@@ -1196,9 +1196,10 @@ bool CFX_RenderDevice::DrawNormalText(pdfium::span<const TextCharPos> pCharPos,
   const bool anti_alias_is_lcd = anti_alias == FontAntiAliasingMode::kLcd;
   for (auto [charpos, glyph] : fxcrt::Zip(pCharPos, pdfium::span(glyphs))) {
     glyph.device_origin_ = text2Device.Transform(charpos.origin_);
-    glyph.origin_.x = anti_alias_is_lcd
-                          ? static_cast<int>(floor(glyph.device_origin_.x))
-                          : FXSYS_roundf(glyph.device_origin_.x);
+    glyph.origin_.x =
+        anti_alias_is_lcd
+            ? pdfium::saturated_cast<int>(floor(glyph.device_origin_.x))
+            : FXSYS_roundf(glyph.device_origin_.x);
     glyph.origin_.y = FXSYS_roundf(glyph.device_origin_.y);
 
     CFX_Matrix matrix = charpos.GetEffectiveMatrix(char2device);
@@ -1294,7 +1295,6 @@ bool CFX_RenderDevice::DrawNormalText(pdfium::span<const TextCharPos> pCharPos,
       continue;
     }
     ncols /= 3;
-    int x_subpixel = static_cast<int>(glyph.device_origin_.x * 3) % 3;
     int start_col = std::max(point->x, 0);
     FX_SAFE_INT32 end_col_safe = point->x;
     end_col_safe += ncols;
@@ -1307,6 +1307,8 @@ bool CFX_RenderDevice::DrawNormalText(pdfium::span<const TextCharPos> pCharPos,
       continue;
     }
 
+    int x_subpixel =
+        pdfium::saturated_cast<int>(glyph.device_origin_.x * 3) % 3;
     DrawNormalTextHelper(bitmap, glyph_bitmap, nrows, point->x, point->y,
                          start_col, end_col, normalize, x_subpixel, bgra);
   }

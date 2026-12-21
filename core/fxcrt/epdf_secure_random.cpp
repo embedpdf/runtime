@@ -8,12 +8,13 @@
 #include <algorithm>
 
 #include "build/build_config.h"
+#include "core/fxcrt/fx_random.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
 #include <bcrypt.h>
-#elif BUILDFLAG(IS_APPLE)
+#elif BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_ANDROID)
 #include <stdlib.h>
 #elif BUILDFLAG(IS_ASMJS)
 #include <emscripten/em_js.h>
@@ -58,7 +59,9 @@ bool FillChunk(pdfium::span<uint8_t> chunk) {
   return BCRYPT_SUCCESS(::BCryptGenRandom(nullptr, chunk.data(),
                                           static_cast<ULONG>(chunk.size()),
                                           BCRYPT_USE_SYSTEM_PREFERRED_RNG));
-#elif BUILDFLAG(IS_APPLE)
+#elif BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_ANDROID)
+  // Android too: bionic has arc4random_buf() at every API level, getrandom()
+  // only from API 28.
   arc4random_buf(chunk.data(), chunk.size());
   return true;
 #elif BUILDFLAG(IS_ASMJS)
@@ -81,6 +84,14 @@ bool FillChunk(pdfium::span<uint8_t> chunk) {
 }  // namespace
 
 bool EPDF_FillSecureRandom(pdfium::span<uint8_t> buffer) {
+  if (buffer.empty()) {
+    return true;
+  }
+  // An embedder that set a source chose it; one that fails leaves the bytes to
+  // the operating system, never to FX_Random's generator.
+  if (FX_Random::FillFromEntropySource(buffer)) {
+    return true;
+  }
   pdfium::span<uint8_t> rest = buffer;
   while (!rest.empty()) {
     const size_t size =

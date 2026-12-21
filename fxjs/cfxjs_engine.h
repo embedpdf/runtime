@@ -21,6 +21,7 @@
 #include <memory>
 #include <utility>
 
+#include "core/fxcrt/bytestring.h"
 #include "core/fxcrt/widestring.h"
 #include "fxjs/cfx_isolate_wrapper.h"
 #include "fxjs/ijs_runtime.h"
@@ -160,11 +161,11 @@ class CFXJS_Engine : public CFX_IsolateWrapper {
   void DefineObjProperty(uint32_t obj_definition_id,
                          const char* prop_name,
                          v8::AccessorNameGetterCallback prop_getter,
-                         v8::AccessorNameSetterCallbackV2 prop_setter);
+                         v8::AccessorNameSetterCallback prop_setter);
   void DefineObjAllProperties(uint32_t obj_definition_id,
                               v8::NamedPropertyQueryCallback prop_query,
                               v8::NamedPropertyGetterCallback prop_getter,
-                              v8::NamedPropertySetterCallbackV2 prop_setter,
+                              v8::NamedPropertySetterCallback prop_setter,
                               v8::NamedPropertyDeleterCallback prop_deleter,
                               v8::NamedPropertyEnumeratorCallback prop_enumer);
   void DefineObjConst(uint32_t obj_definition_id,
@@ -172,7 +173,7 @@ class CFXJS_Engine : public CFX_IsolateWrapper {
                       v8::Local<v8::Value> default_value);
   void DefineGlobalMethod(const char* method_name,
                           v8::FunctionCallback method_callback);
-  void DefineGlobalConst(const wchar_t* const_name,
+  void DefineGlobalConst(const char* const_name,
                          v8::FunctionCallback getter_callback);
 
   // Called after FXJS_Define* calls made.
@@ -189,8 +190,8 @@ class CFXJS_Engine : public CFX_IsolateWrapper {
 
   v8::Local<v8::Context> GetV8Context();
 
-  v8::Local<v8::Array> GetConstArray(const WideString& name);
-  void SetConstArray(const WideString& name, v8::Local<v8::Array> array);
+  v8::Local<v8::Array> GetConstArray(const ByteString& name);
+  void SetConstArray(const ByteString& name, v8::Local<v8::Array> array);
 
  protected:
   CFXJS_Engine();
@@ -198,7 +199,7 @@ class CFXJS_Engine : public CFX_IsolateWrapper {
  private:
   v8::Global<v8::Context> v8_context_;
   std::array<v8::Global<v8::Object>, kMaxFxObjDefinitions> static_objects_;
-  std::map<WideString, v8::Global<v8::Array>> const_arrays_;
+  std::map<ByteString, v8::Global<v8::Array>> const_arrays_;
 };
 
 #endif  // FXJS_CFXJS_ENGINE_H_

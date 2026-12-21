@@ -34,6 +34,8 @@ solutions = [
     "managed": False,
     "custom_vars": {
       "checkout_configuration": "small",
+      # The runtime builds without Rust (ledger rule rust-free-build).
+      "checkout_rust": False,
     },
   },
 ]

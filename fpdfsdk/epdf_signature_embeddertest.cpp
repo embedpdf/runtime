@@ -3332,6 +3332,327 @@ TEST_F(EPDFSignatureEmbedderTest, LoadedObjectValueSeparatesFailureFromNull) {
   EXPECT_EQ("null", after.text);
 }
 
+// ---------------------------------------------------------------------------
+// Files that end at "%%EOF" with no line ending, and the updates after them.
+// ---------------------------------------------------------------------------
+
+namespace {
+
+// |p| without the line ending after its last "%%EOF".
+RawPdf EndingAtBareEof(RawPdf p) {
+  EXPECT_EQ('\n', p.bytes.back());
+  p.bytes.pop_back();
+  EXPECT_EQ("%%EOF", p.bytes.substr(p.bytes.size() - 5));
+  return p;
+}
+
+// Where revision |index| of |doc| ends; 0 when it has no such revision.
+unsigned long long RevisionEnd(FPDF_DOCUMENT doc, int index) {
+  unsigned long long end = 0;
+  return EPDFDoc_GetRevision(doc, index, &end, nullptr) ? end : 0;
+}
+
+struct SignatureFacts {
+  int coverage = -1;
+  int revision = -1;
+};
+
+SignatureFacts FactsOf(FPDF_DOCUMENT doc, int index) {
+  SignatureFacts facts;
+  EPDF_SIGNATURE_MODEL model = EPDFSig_LoadModel(doc);
+  if (!model) {
+    return facts;
+  }
+  facts.coverage = EPDFSig_GetCoverage(model, index);
+  facts.revision = EPDFSig_GetRevisionIndex(model, index);
+  EPDFSig_CloseModel(model);
+  return facts;
+}
+
+// |sealed|'s bytes with the last number of /ByteRange made |by| smaller: the
+// signed range then stops |by| bytes before the end of the file. The digest
+// no longer matches, which coverage does not read.
+std::string WithRangeShortened(const Sealed& sealed, unsigned by) {
+  std::string bytes = BytesOf(sealed);
+  const std::string start = std::to_string(sealed.range[2]) + " ";
+  const std::string was = start + std::to_string(sealed.range[3]);
+  const std::string now = start + std::to_string(sealed.range[3] - by);
+  EXPECT_EQ(was.size(), now.size());
+  const size_t at = bytes.find(was, bytes.find("/ByteRange"));
+  EXPECT_NE(std::string::npos, at);
+  bytes.replace(at, was.size(), now);
+  return bytes;
+}
+
+// |sealed|'s bytes as some signers leave a file: the signed range stops right
+// after "%%EOF" and the file ends there.
+std::string StoppingAtBareEof(const Sealed& sealed) {
+  std::string bytes = WithRangeShortened(sealed, 2);
+  EXPECT_EQ("%%EOF\r\n", bytes.substr(bytes.size() - 7));
+  bytes.resize(bytes.size() - 2);
+  return bytes;
+}
+
+// |bytes|, then |gap|, then an update that gives the page (object 3) a new
+// /MediaBox. |bytes| is a classic-xref file rooted at object 1.
+std::string WithPageUpdate(const std::string& bytes, const std::string& gap) {
+  RawPdf p;
+  p.bytes = bytes + gap;
+  p.xref = std::stoul(bytes.substr(bytes.rfind("startxref") + 9));
+  const unsigned size =
+      static_cast<unsigned>(std::stoul(bytes.substr(bytes.rfind("/Size") + 5)));
+  return AppendRawUpdate(std::move(p), 3,
+                         "<</Type/Page /Parent 2 0 R /MediaBox[0 0 200 200]>>",
+                         size)
+      .bytes;
+}
+
+// |p| with |comment| on a line of its own before its cross-reference table.
+RawPdf WithCommentBeforeXref(RawPdf p, const std::string& comment) {
+  const std::string was = "startxref\n" + std::to_string(p.xref) + "\n";
+  p.bytes.insert(p.xref, comment + "\n");
+  p.xref += comment.size() + 1;
+  const size_t at = p.bytes.rfind(was);
+  EXPECT_NE(std::string::npos, at);
+  p.bytes.replace(at, was.size(),
+                  "startxref\n" + std::to_string(p.xref) + "\n");
+  return p;
+}
+
+}  // namespace
+
+TEST_F(EPDFSignatureEmbedderTest, UpdateAfterBareEofStartsOnItsOwnLine) {
+  // Signing appends an update. After a file whose last bytes are "%%EOF" the
+  // update begins with a line ending: "%%EOF7 0 obj" would put the object's
+  // header in a comment line, and a reader that walks the file would find no
+  // revision ends, so no signature in it could seal a revision.
+  const RawPdf form = EndingAtBareEof(FormObjects());
+  embedpdf_test::ScopedTestDocument doc = OpenRaw(form);
+  ASSERT_TRUE(doc);
+  Sealed sealed;
+  ASSERT_TRUE(SignField(doc.get(), 6, DefaultPrepare(), &sealed));
+  const std::string bytes = BytesOf(sealed);
+  ASSERT_LT(form.bytes.size() + 3, bytes.size());
+  EXPECT_EQ(form.bytes, bytes.substr(0, form.bytes.size()));
+  EXPECT_EQ("\r\n", bytes.substr(form.bytes.size(), 2));
+  EXPECT_TRUE(
+      isdigit(static_cast<unsigned char>(bytes[form.bytes.size() + 2])));
+
+  embedpdf_test::ScopedTestDocument signed_doc = OpenBytes(bytes);
+  ASSERT_TRUE(signed_doc);
+  EXPECT_EQ(2, EPDFDoc_GetRevisionCount(signed_doc.get()));
+  EXPECT_EQ(form.bytes.size() + 2, RevisionEnd(signed_doc.get(), 0));
+  EXPECT_EQ(bytes.size(), RevisionEnd(signed_doc.get(), 1));
+  const SignatureFacts facts = FactsOf(signed_doc.get(), 0);
+  EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+  EXPECT_EQ(1, facts.revision);
+  EXPECT_EQ(bytes.size(), sealed.range[2] + sealed.range[3]);
+}
+
+TEST_F(EPDFSignatureEmbedderTest, SaveAfterBareEofStartsOnItsOwnLine) {
+  // The same for an ordinary incremental save, and a save with nothing to
+  // append stays the file's own bytes: it owes no line ending.
+  const RawPdf form = EndingAtBareEof(FormObjects());
+  ScopedFPDFDocument plain = OpenPlainBytes(form.bytes);
+  ASSERT_TRUE(plain);
+  ClearString();
+  ASSERT_TRUE(FPDF_SaveAsCopy(plain.get(), this, FPDF_INCREMENTAL));
+  EXPECT_EQ(form.bytes, GetString());
+
+  ASSERT_TRUE(EPDFSig_SetFieldLock(plain.get(), 6, EPDF_SIG_FIELD_ACTION_ALL,
+                                   nullptr, 0, 2));
+  ClearString();
+  ASSERT_TRUE(FPDF_SaveAsCopy(plain.get(), this, FPDF_INCREMENTAL));
+  const std::string saved = GetString();
+  ASSERT_LT(form.bytes.size() + 3, saved.size());
+  EXPECT_EQ(form.bytes, saved.substr(0, form.bytes.size()));
+  EXPECT_EQ("\r\n", saved.substr(form.bytes.size(), 2));
+  EXPECT_TRUE(
+      isdigit(static_cast<unsigned char>(saved[form.bytes.size() + 2])));
+  embedpdf_test::ScopedTestDocument reopened = OpenBytes(saved);
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(2, EPDFDoc_GetRevisionCount(reopened.get()));
+  EXPECT_EQ(form.bytes.size() + 2, RevisionEnd(reopened.get(), 0));
+
+  // A file that already ends in a line ending gets none added.
+  const RawPdf closed = FormObjects();
+  ScopedFPDFDocument other = OpenPlainBytes(closed.bytes);
+  ASSERT_TRUE(other);
+  ASSERT_TRUE(EPDFSig_SetFieldLock(other.get(), 6, EPDF_SIG_FIELD_ACTION_ALL,
+                                   nullptr, 0, 2));
+  ClearString();
+  ASSERT_TRUE(FPDF_SaveAsCopy(other.get(), this, FPDF_INCREMENTAL));
+  const std::string closed_saved = GetString();
+  ASSERT_LT(closed.bytes.size(), closed_saved.size());
+  EXPECT_EQ(closed.bytes, closed_saved.substr(0, closed.bytes.size()));
+  EXPECT_TRUE(
+      isdigit(static_cast<unsigned char>(closed_saved[closed.bytes.size()])));
+}
+
+TEST_F(EPDFSignatureEmbedderTest, LayerDeltaAfterBareEofStartsOnItsOwnLine) {
+  // A layer's delta is appended to its base, so the line ending is the
+  // delta's first bytes. A layer that changed nothing has an empty delta.
+  const RawPdf form = EndingAtBareEof(FormObjects());
+  ScopedBase base(form.bytes);
+  ASSERT_TRUE(base.get());
+  ScopedFPDFDocument layer = OpenLayer(base.get());
+  ASSERT_TRUE(layer);
+  EXPECT_TRUE(SaveDelta(layer.get()).empty());
+
+  ASSERT_TRUE(EPDFSig_SetFieldLock(layer.get(), 6, EPDF_SIG_FIELD_ACTION_ALL,
+                                   nullptr, 0, 2));
+  const std::string delta = SaveDelta(layer.get());
+  ASSERT_LT(3u, delta.size());
+  EXPECT_EQ("\r\n", delta.substr(0, 2));
+  EXPECT_TRUE(isdigit(static_cast<unsigned char>(delta[2])));
+
+  // Base and delta are one file of two revisions, read as bytes and as a
+  // reopened layer.
+  const std::string joined = form.bytes + delta;
+  embedpdf_test::ScopedTestDocument whole = OpenBytes(joined);
+  ASSERT_TRUE(whole);
+  EXPECT_EQ(2, EPDFDoc_GetRevisionCount(whole.get()));
+  EXPECT_EQ(form.bytes.size() + 2, RevisionEnd(whole.get(), 0));
+  ScopedFPDFDocument reopened = OpenLayer(base.get(), delta);
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(2, EPDFDoc_GetRevisionCount(reopened.get()));
+  EPDF_SIGNATURE_MODEL model = EPDFSig_LoadModel(reopened.get());
+  ASSERT_TRUE(model);
+  EXPECT_EQ(EPDF_SIG_FIELD_ACTION_ALL, EPDFSig_GetLockAction(model, 0));
+  EPDFSig_CloseModel(model);
+}
+
+TEST_F(EPDFSignatureEmbedderTest, SignatureStoppingAtBareEofSealsItsRevision) {
+  // Some signers stop the signed range right after "%%EOF". The next update
+  // then brings the line ending, which belongs to the signed revision's end
+  // and is outside the range: the signature still seals that revision.
+  const RawPdf form = FormObjects();
+  embedpdf_test::ScopedTestDocument doc = OpenRaw(form);
+  ASSERT_TRUE(doc);
+  Sealed sealed;
+  ASSERT_TRUE(SignField(doc.get(), 6, DefaultPrepare(), &sealed));
+  const std::string stopped = StoppingAtBareEof(sealed);
+  {
+    embedpdf_test::ScopedTestDocument alone = OpenBytes(stopped);
+    ASSERT_TRUE(alone);
+    EXPECT_EQ(2, EPDFDoc_GetRevisionCount(alone.get()));
+    const SignatureFacts facts = FactsOf(alone.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+    EXPECT_EQ(1, facts.revision);
+  }
+  for (const std::string gap : {"\n", "\r\n", "\r"}) {
+    SCOPED_TRACE(testing::Message() << "line ending of " << gap.size()
+                                    << " bytes, first " << int{gap[0]});
+    const std::string bytes = WithPageUpdate(stopped, gap);
+    embedpdf_test::ScopedTestDocument updated = OpenBytes(bytes);
+    ASSERT_TRUE(updated);
+    EXPECT_EQ(3, EPDFDoc_GetRevisionCount(updated.get()));
+    EXPECT_EQ(stopped.size() + gap.size(), RevisionEnd(updated.get(), 1));
+    const SignatureFacts facts = FactsOf(updated.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+    EXPECT_EQ(1, facts.revision);
+    // The revision opens at its end, line ending included.
+    ScopedFPDFDocument sealed_revision(
+        EPDFDoc_OpenRevision(updated.get(), stopped.size() + gap.size()));
+    EXPECT_TRUE(sealed_revision);
+  }
+  // The same when the line ending is already in the file, outside the range.
+  {
+    const std::string bytes = WithRangeShortened(sealed, 2);
+    embedpdf_test::ScopedTestDocument closed = OpenBytes(bytes);
+    ASSERT_TRUE(closed);
+    const SignatureFacts facts = FactsOf(closed.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+    EXPECT_EQ(1, facts.revision);
+  }
+  // A range that stops anywhere else seals nothing: inside the line ending,
+  // or before the last letter of the marker.
+  for (unsigned by : {1u, 3u}) {
+    SCOPED_TRACE(testing::Message() << "stops " << by << " bytes early");
+    const std::string bytes = WithRangeShortened(sealed, by);
+    embedpdf_test::ScopedTestDocument off = OpenBytes(bytes);
+    ASSERT_TRUE(off);
+    const SignatureFacts facts = FactsOf(off.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_PARTIAL, facts.coverage);
+    EXPECT_EQ(-1, facts.revision);
+  }
+}
+
+TEST_F(EPDFSignatureEmbedderTest, UpdateRightAfterBareEofKeepsItsRevisions) {
+  // "%%EOF3 0 obj": what upstream's creator, and ours before it wrote the
+  // line ending, left after a file that ended at its "%%EOF". Such files
+  // exist, so the marker closes its revision where it stands and the update's
+  // first object is read as an object.
+  const RawPdf form = EndingAtBareEof(FormObjects());
+  const std::string joined = WithPageUpdate(form.bytes, "");
+  ASSERT_EQ("%%EOF3 0 obj", joined.substr(form.bytes.size() - 5, 12));
+  embedpdf_test::ScopedTestDocument doc = OpenBytes(joined);
+  ASSERT_TRUE(doc);
+  EXPECT_EQ(2, EPDFDoc_GetRevisionCount(doc.get()));
+  EXPECT_EQ(form.bytes.size(), RevisionEnd(doc.get(), 0));
+  EXPECT_EQ(joined.size(), RevisionEnd(doc.get(), 1));
+  ScopedFPDFDocument first(EPDFDoc_OpenRevision(doc.get(), form.bytes.size()));
+  EXPECT_TRUE(first);
+
+  // It can be signed, and a signature already in it keeps its revision.
+  Sealed sealed;
+  ASSERT_TRUE(SignField(doc.get(), 6, DefaultPrepare(), &sealed));
+  const std::string signed_bytes = BytesOf(sealed);
+  embedpdf_test::ScopedTestDocument signed_doc = OpenBytes(signed_bytes);
+  ASSERT_TRUE(signed_doc);
+  EXPECT_EQ(3, EPDFDoc_GetRevisionCount(signed_doc.get()));
+  const SignatureFacts facts = FactsOf(signed_doc.get(), 0);
+  EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+  EXPECT_EQ(2, facts.revision);
+
+  // A comment that only starts like the marker is still a comment.
+  std::vector<std::string> objects = BasicObjects();
+  objects[1] += "\n%%EOFnote";
+  const RawPdf noted = MakeRawPdf(objects);
+  embedpdf_test::ScopedTestDocument noted_doc = OpenRaw(noted);
+  ASSERT_TRUE(noted_doc);
+  EXPECT_EQ(1, EPDFDoc_GetRevisionCount(noted_doc.get()));
+}
+
+TEST_F(EPDFSignatureEmbedderTest, CommentStartingLikeBareEofStaysAComment) {
+  // "%%EOF" with a digit right after it ends a revision only right after the
+  // offset of a "startxref" the walk read as a keyword, and when an object's
+  // header follows it. Anywhere else the line is a comment, whatever it goes
+  // on to say, also after a comment that says "startxref". Read as a marker
+  // it would be cut short and its rest read as words: the walk would stop
+  // there and the file would have no revisions.
+  for (const char* comment :
+       {"%%EOF2026 draft", "%%EOF12", "%EOF1", "%%EOF12 0 obj",
+        "% startxref 123\n%%EOF12 0 obj", "%startxref\n% 123\n%%EOF12 0 obj",
+        "% startxref 123 %%EOF12 0 obj"}) {
+    SCOPED_TRACE(comment);
+    const RawPdf form = WithCommentBeforeXref(FormObjects(), comment);
+    embedpdf_test::ScopedTestDocument doc = OpenRaw(form);
+    ASSERT_TRUE(doc);
+    EXPECT_EQ(1, EPDFDoc_GetRevisionCount(doc.get()));
+    EXPECT_EQ(form.bytes.size(), RevisionEnd(doc.get(), 0));
+
+    // And it is signed like any other file.
+    Sealed sealed;
+    ASSERT_TRUE(SignField(doc.get(), 6, DefaultPrepare(), &sealed));
+    const std::string bytes = BytesOf(sealed);
+    embedpdf_test::ScopedTestDocument signed_doc = OpenBytes(bytes);
+    ASSERT_TRUE(signed_doc);
+    EXPECT_EQ(2, EPDFDoc_GetRevisionCount(signed_doc.get()));
+    const SignatureFacts facts = FactsOf(signed_doc.get(), 0);
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION, facts.coverage);
+    EXPECT_EQ(1, facts.revision);
+  }
+
+  // After "startxref" too, the marker needs an object's header behind it:
+  // "%%EOF12" where a file ends closes no revision.
+  RawPdf odd = EndingAtBareEof(FormObjects());
+  odd.bytes += "12\n";
+  embedpdf_test::ScopedTestDocument odd_doc = OpenRaw(odd);
+  ASSERT_TRUE(odd_doc);
+  EXPECT_EQ(-1, EPDFDoc_GetRevisionCount(odd_doc.get()));
+}
+
 namespace {
 
 // A stream object body holding |data|.

@@ -13,15 +13,6 @@ namespace fpdfdoc {
 
 namespace {
 
-RetainPtr<CPDF_Dictionary> GetOrCreateEmbedMetadata(CPDF_Dictionary* owner) {
-  RetainPtr<CPDF_Dictionary> metadata =
-      owner->GetMutableDictFor(kEmbedMetadataKey);
-  if (!metadata) {
-    metadata = owner->SetNewFor<CPDF_Dictionary>(kEmbedMetadataKey);
-  }
-  return metadata;
-}
-
 // The value at |key| when it has |type|, else null.
 RetainPtr<const CPDF_Object> GetTyped(const CPDF_Dictionary* metadata,
                                       ByteStringView key,
@@ -36,6 +27,31 @@ RetainPtr<const CPDF_Object> GetTyped(const CPDF_Dictionary* metadata,
 RetainPtr<const CPDF_Dictionary> GetEmbedMetadata(
     const CPDF_Dictionary* owner) {
   return owner ? owner->GetDictFor(kEmbedMetadataKey) : nullptr;
+}
+
+// A metadata dictionary can belong to several annotations or fields. Detach
+// it on the owner being edited, keeping references inside it as references.
+// Resolving a mutable reference here would edit the shared object itself.
+RetainPtr<CPDF_Dictionary> GetMutableEmbedMetadata(CPDF_Dictionary* owner) {
+  auto entry = owner->GetMutableObjectFor(kEmbedMetadataKey);
+  if (!entry || !entry->IsReference()) {
+    return ToDictionary(entry);
+  }
+  auto shared = ToDictionary(entry->GetDirect());
+  if (!shared) {
+    return nullptr;
+  }
+  auto copy = ToDictionary(shared->Clone());
+  owner->SetFor(kEmbedMetadataKey, copy);
+  return copy;
+}
+
+RetainPtr<CPDF_Dictionary> GetOrCreateEmbedMetadata(CPDF_Dictionary* owner) {
+  RetainPtr<CPDF_Dictionary> metadata = GetMutableEmbedMetadata(owner);
+  if (!metadata) {
+    metadata = owner->SetNewFor<CPDF_Dictionary>(kEmbedMetadataKey);
+  }
+  return metadata;
 }
 
 WideString GetEmbedMetadataString(const CPDF_Dictionary* metadata,
@@ -103,15 +119,15 @@ void SetEmbedMetadataRect(CPDF_Dictionary* owner,
 }
 
 void RemoveEmbedMetadataKey(CPDF_Dictionary* owner, ByteStringView key) {
-  RetainPtr<CPDF_Dictionary> metadata =
-      owner->GetMutableDictFor(kEmbedMetadataKey);
-  if (!metadata) {
+  auto metadata = ToDictionary(owner->GetDirectObjectFor(kEmbedMetadataKey));
+  if (!metadata || !metadata->KeyExist(key)) {
     return;
   }
-  metadata->RemoveFor(key);
-  if (metadata->size() == 0) {
+  if (metadata->size() == 1) {
     owner->RemoveFor(kEmbedMetadataKey);
+    return;
   }
+  GetMutableEmbedMetadata(owner)->RemoveFor(key);
 }
 
 void RemoveEmbedMetadata(CPDF_Dictionary* owner) {

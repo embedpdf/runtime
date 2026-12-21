@@ -8,9 +8,11 @@
 
 #include "core/fxcrt/fx_string.h"
 #include "core/fxcrt/widetext_buffer.h"
+#include "fxjs/gc/containers.h"
 #include "testing/fxgc_unittest.h"
 #include "testing/gtest/include/gtest/gtest.h"
 #include "v8/include/cppgc/heap.h"
+#include "v8/include/cppgc/persistent.h"
 #include "xfa/fxfa/formcalc/cxfa_fmlexer.h"
 #include "xfa/fxfa/formcalc/cxfa_fmtojavascriptdepth.h"
 
@@ -23,14 +25,16 @@ TEST_F(FMCallExpressionTest, MoreThan32Arguments) {
   auto* exp = cppgc::MakeGarbageCollected<CXFA_FMIdentifierExpression>(
       heap()->GetAllocationHandle(), L"sign");
 
-  std::vector<cppgc::Member<CXFA_FMSimpleExpression>> args;
+  cppgc::Persistent<GCedVector<CXFA_FMSimpleExpression>> args =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_FMSimpleExpression>>(
+          heap()->GetAllocationHandle());
   for (size_t i = 0; i < 50; i++) {
-    args.push_back(cppgc::MakeGarbageCollected<CXFA_FMNullExpression>(
+    args->storage.push_back(cppgc::MakeGarbageCollected<CXFA_FMNullExpression>(
         heap()->GetAllocationHandle()));
   }
   CXFA_FMToJavaScriptDepth::Reset();
   auto* callExp = cppgc::MakeGarbageCollected<CXFA_FMCallExpression>(
-      heap()->GetAllocationHandle(), exp, std::move(args), true);
+      heap()->GetAllocationHandle(), exp, args.Get(), true);
 
   WideTextBuffer js;
   EXPECT_TRUE(callExp->ToJavaScript(
@@ -198,11 +202,14 @@ TEST_F(FMExpressionTest, DoExpression) {
   CXFA_FMToJavaScriptDepth::Reset();
   WideTextBuffer accumulator;
 
-  std::vector<cppgc::Member<CXFA_FMExpression>> expressions;
-  expressions.push_back(cppgc::MakeGarbageCollected<CXFA_FMBreakExpression>(
-      heap()->GetAllocationHandle()));
+  cppgc::Persistent<GCedVector<CXFA_FMExpression>> expressions =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_FMExpression>>(
+          heap()->GetAllocationHandle());
+  expressions->storage.push_back(
+      cppgc::MakeGarbageCollected<CXFA_FMBreakExpression>(
+          heap()->GetAllocationHandle()));
   auto* block = cppgc::MakeGarbageCollected<CXFA_FMBlockExpression>(
-      heap()->GetAllocationHandle(), std::move(expressions));
+      heap()->GetAllocationHandle(), expressions.Get());
   auto* expr = cppgc::MakeGarbageCollected<CXFA_FMDoExpression>(
       heap()->GetAllocationHandle(), block);
 

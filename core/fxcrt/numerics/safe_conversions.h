@@ -7,9 +7,11 @@
 
 #include <stddef.h>
 
+#include <bit>
 #include <cmath>
 #include <concepts>
 #include <limits>
+#include <optional>
 #include <type_traits>
 
 #include "core/fxcrt/numerics/safe_conversions_impl.h"  // IWYU pragma: export
@@ -105,6 +107,20 @@ constexpr Dst checked_cast(Src value) {
     return static_cast<Dst>(static_cast<UnderlyingType<Src>>(value));
   }
   return CheckHandler::template HandleFailure<Dst>();
+}
+
+// try_cast<> is analogous to checked_cast<> for numeric types, except that
+// it returns std::nullopt instead of CHECKing when the specified numeric
+// conversion would overflow or underflow. NaN source will always return
+// std::nullopt.
+template <typename Dst, typename Src>
+  requires(IsNumeric<Src> && std::is_arithmetic_v<Dst> &&
+           std::numeric_limits<Dst>::lowest() < std::numeric_limits<Dst>::max())
+constexpr std::optional<Dst> try_cast(Src value) {
+  if (IsValueInRangeForNumericType<Dst>(value)) [[likely]] {
+    return static_cast<Dst>(static_cast<UnderlyingType<Src>>(value));
+  }
+  return std::nullopt;
 }
 
 // Default boundaries for integral/float: max/infinity, lowest/-infinity, 0/NaN.
@@ -230,6 +246,36 @@ constexpr Dst strict_cast(Src value) {
   return static_cast<Dst>(static_cast<SrcType>(value));
 }
 
+template <typename T>
+concept IsNonBoolIntegral =
+    std::integral<T> && !std::same_as<std::remove_cv_t<T>, bool>;
+
+template <typename T>
+concept IsNonBoolUnsignedIntegral =
+    IsNonBoolIntegral<T> && std::unsigned_integral<T>;
+
+// truncated_cast<> explicitly discards high-order bits when narrowing to an
+// unsigned integral type (e.g., byte extraction, hashing, or bitmask
+// inversion). Use this only when truncation is genuinely desired, not merely
+// to silence compiler narrowing warnings; prefer checked_cast<>, try_cast<>,
+// or strict_cast<> when the value is expected to fit.
+template <typename Dst, typename Src, typename SrcType = UnderlyingType<Src>>
+  requires(IsNumeric<Src> && IsNonBoolUnsignedIntegral<SrcType> &&
+           IsNonBoolUnsignedIntegral<Dst> && sizeof(Dst) <= sizeof(SrcType))
+constexpr Dst truncated_cast(Src value) {
+  return static_cast<Dst>(static_cast<SrcType>(value));
+}
+
+// sign_cast<> reinterprets an integral value as another integral type of the
+// exact same size (typically differing in signedness, though matching
+// signedness is permitted to support generic templates).
+template <typename Dst, typename Src, typename SrcType = UnderlyingType<Src>>
+  requires(IsNumeric<Src> && IsNonBoolIntegral<SrcType> &&
+           IsNonBoolIntegral<Dst> && sizeof(Dst) == sizeof(SrcType))
+constexpr Dst sign_cast(Src value) {
+  return std::bit_cast<Dst>(static_cast<SrcType>(value));
+}
+
 // Some wrappers to statically check that a type is in range.
 template <typename Dst, typename Src>
 inline constexpr bool kIsNumericRangeContained = false;
@@ -334,8 +380,11 @@ using internal::kIsTypeInRangeForNumericType;
 using internal::MakeStrictNum;
 using internal::SafeUnsignedAbs;
 using internal::saturated_cast;
+using internal::sign_cast;
 using internal::strict_cast;
 using internal::StrictNumeric;
+using internal::truncated_cast;
+using internal::try_cast;
 
 // Explicitly make a shorter size_t alias for convenience.
 using SizeT = StrictNumeric<size_t>;

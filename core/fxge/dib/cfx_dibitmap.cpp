@@ -124,9 +124,8 @@ pdfium::span<const uint8_t> CFX_DIBitmap::GetScanline(int line) const {
 size_t CFX_DIBitmap::GetEstimatedImageMemoryBurden() const {
   size_t result = CFX_DIBBase::GetEstimatedImageMemoryBurden();
   if (!GetBuffer().empty()) {
-    int height = GetHeight();
-    CHECK(pdfium::IsValueInRangeForNumericType<size_t>(height));
-    result += static_cast<size_t>(height) * GetPitch();
+    size_t height = pdfium::checked_cast<size_t>(GetHeight());
+    result += height * GetPitch();
   }
   return result;
 }
@@ -261,7 +260,8 @@ bool CFX_DIBitmap::TransferWithUnequalFormats(
   }
 
   pdfium::span<uint8_t> dest_buf = GetWritableBuffer().subspan(
-      dest_top * GetPitch() + static_cast<uint32_t>(offset.ValueOrDie()));
+      dest_top * GetPitch() +
+      pdfium::strict_cast<uint32_t>(offset.ValueOrDie()));
   DataVector<uint32_t> dest_palette = ConvertBuffer(
       dest_format, dest_buf, GetPitch(), width, height, std::move(source));
   CHECK(dest_palette.empty());

@@ -1,0 +1,7 @@
+# The iOS library's exports (shared-library.patch, rule runtime-exports): the
+# C API by its prefixes. check-exports.py compares the result with the
+# functions public/*.h declares.
+_EPDF*
+_FORM_*
+_FPDF*
+_FSDK_*

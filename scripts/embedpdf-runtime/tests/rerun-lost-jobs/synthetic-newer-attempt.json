@@ -1,0 +1,28 @@
+{
+ "about": "Run 48090084637 attempt 2 with the run as it stands now (attempt 7, passed): a newer attempt replaced it.",
+ "run": {"id": 48090084637, "path": ".github/workflows/release-libpdfium.yml", "status": "completed", "conclusion": "success", "run_attempt": 7},
+ "jobs": [
+  {"name": "Source tests (Linux x64)", "status": "completed", "conclusion": "success"},
+  {"name": "ThreadSanitizer soak / Linux x64 TSAN thread soak", "status": "completed", "conclusion": "success"},
+  {"name": "Upstream freshness and fork tags", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linuxmusl-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build android-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Build win32-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build linux-x64", "status": "completed", "conclusion": "success"},
+  {"id": 147664179756, "name": "Build darwin-arm64", "status": "completed", "conclusion": "cancelled", "runner_name": "", "steps": []},
+  {"name": "Build linuxmusl-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build wasm32", "status": "completed", "conclusion": "success"},
+  {"name": "Build ios-sim-arm64", "status": "completed", "conclusion": "success"},
+  {"name": "Build darwin-x64", "status": "completed", "conclusion": "success"},
+  {"name": "Package XCFramework", "status": "completed", "conclusion": "skipped"},
+  {"name": "Publish release", "status": "completed", "conclusion": "skipped"},
+  {"name": "Run ${{ matrix.target }}", "status": "completed", "conclusion": "skipped"}
+ ],
+ "annotations": {
+  "147664179756": [{"message": "The job was not acquired by Runner of type hosted even after multiple attempts"}, {"message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."}]
+ }
+}

@@ -54,6 +54,7 @@
 #include "core/fxcrt/epdf_tls.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_memcpy_wrappers.h"
+#include "core/fxcrt/fx_random.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/fx_string.h"
 #include "core/fxcrt/fx_system.h"
@@ -123,9 +124,9 @@ static_assert(
 
 #if defined(PDF_USE_SKIA)
 // These checks are here because core/ and public/ cannot depend on each other.
-static_assert(static_cast<int>(CFX_GEModule::RendererType::kAgg) ==
+static_assert(pdfium::strict_cast<int>(CFX_GEModule::RendererType::kAgg) ==
               FPDF_RENDERERTYPE_AGG);
-static_assert(static_cast<int>(CFX_GEModule::RendererType::kSkia) ==
+static_assert(pdfium::strict_cast<int>(CFX_GEModule::RendererType::kSkia) ==
               FPDF_RENDERERTYPE_SKIA);
 #endif  // defined(PDF_USE_SKIA)
 
@@ -338,6 +339,11 @@ FPDF_EXPORT void FPDF_CALLCONV FPDF_DestroyLibrary() {
 FPDF_EXPORT void FPDF_CALLCONV FPDF_SetSandBoxPolicy(FPDF_DWORD policy,
                                                      FPDF_BOOL enable) {
   return SetPDFSandboxPolicy(policy, enable);
+}
+
+FPDF_EXPORT void FPDF_CALLCONV
+FPDF_SetEntropySource(FPDF_ENTROPY_SOURCE source) {
+  FX_Random::SetEntropySource(source);
 }
 
 #if BUILDFLAG(IS_WIN)
@@ -2497,7 +2503,7 @@ FPDF_GetXFAPacketContent(FPDF_DOCUMENT document,
   *out_buflen = DecodeStreamMaybeCopyAndReturnLength(
       xfa_packets[index].data,
       UNSAFE_BUFFERS(pdfium::span(static_cast<uint8_t*>(buffer),
-                                  static_cast<size_t>(buflen))));
+                                  pdfium::strict_cast<size_t>(buflen))));
   return true;
 }
 

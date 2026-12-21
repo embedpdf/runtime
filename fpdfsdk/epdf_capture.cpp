@@ -26,6 +26,7 @@
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fpdfapi/parser/cpdf_syntax_parser.h"
 #include "core/fpdfdoc/cpdf_bookmarktree.h"
+#include "core/fpdfdoc/cpdf_embed_metadata.h"
 #include "core/fpdfdoc/cpdf_nametree.h"
 #include "core/fxcrt/bytestring.h"
 #include "core/fxcrt/cfx_read_only_span_stream.h"
@@ -193,6 +194,98 @@ void InsertReference(CPDF_Document* doc,
                                      objnum);
 }
 
+// A canonical comparison can omit named metadata strings. Only
+// a detached copy is filtered, before walking its references. Otherwise an
+// omitted string held indirectly would still appear in the capture.
+class MetadataFilter {
+ public:
+  explicit MetadataFilter(const ByteString& names) {
+    for (const ByteString& name : fxcrt::Split(names, ' ')) {
+      if (!name.IsEmpty()) {
+        keys_.push_back(name);
+      }
+    }
+  }
+
+  // Register actual page members before following any deep key. An
+  // annotation can also be reached through a link or a resource, and a
+  // resource with similar keys must still compare in full.
+  void Prepare(CPDF_Dictionary* copy, bool include_annots) {
+    if (keys_.empty()) {
+      return;
+    }
+    FilterMetadata(copy);
+    if (!include_annots) {
+      return;
+    }
+    auto annots = copy->GetArrayFor("Annots");
+    if (!annots) {
+      return;
+    }
+    for (uint32_t number : RefsIn(annots.Get())) {
+      if (number) {
+        members_.insert(number);
+      }
+    }
+    auto entry = copy->GetMutableObjectFor("Annots");
+    if (const auto* ref = entry->AsReference()) {
+      array_number_ = ref->GetRefObjNum();
+    } else {
+      FilterInlineMembers(entry->AsMutableArray());
+    }
+  }
+
+  RetainPtr<const CPDF_Object> Filter(
+      uint32_t number,
+      RetainPtr<const CPDF_Object> object) const {
+    if (number == array_number_ && object->IsArray()) {
+      auto copy = ToArray(object->Clone());
+      copy->SetGenNum(object->GetGenNum());
+      FilterInlineMembers(copy.Get());
+      return copy;
+    }
+    if (members_.contains(number) && object->IsDictionary() &&
+        object->AsDictionary()->KeyExist(fpdfdoc::kEmbedMetadataKey)) {
+      auto copy = ToDictionary(object->Clone());
+      copy->SetGenNum(object->GetGenNum());
+      FilterMetadata(copy.Get());
+      return copy;
+    }
+    return object;
+  }
+
+ private:
+  void FilterInlineMembers(CPDF_Array* array) const {
+    for (size_t i = 0; i < array->size(); ++i) {
+      if (auto annot = ToDictionary(array->GetMutableObjectAt(i))) {
+        FilterMetadata(annot.Get());
+      }
+    }
+  }
+
+  void FilterMetadata(CPDF_Dictionary* copy) const {
+    // A write may have made shared metadata private. Compare its contents
+    // on either side of that change, leaving any other references intact.
+    auto metadata = fpdfdoc::GetMutableEmbedMetadata(copy);
+    if (!metadata) {
+      return;
+    }
+    for (const ByteString& key : keys_) {
+      auto value = metadata->GetDirectObjectFor(key.AsStringView());
+      if (value && value->IsString()) {
+        metadata->RemoveFor(key.AsStringView());
+      }
+    }
+    if (metadata->size() == 0) {
+      copy->RemoveFor(fpdfdoc::kEmbedMetadataKey);
+    }
+  }
+
+  std::vector<ByteString> keys_;
+  std::set<uint32_t> members_;
+  uint32_t array_number_ = 0;
+};
+
 // How a capture writes a stream: its bytes as stored, so it comes back byte
 // for byte; or as it reads, so a save that only encodes it again changes
 // nothing (the canonical bytes a guard compares).
@@ -217,6 +310,12 @@ class CaptureWriter {
   void AddReachOf(const CPDF_Object* value) {
     CollectReferences(value);
     Drain();
+  }
+
+  void SkipMetadataStrings(CPDF_Dictionary* copy,
+                           bool include_annots,
+                           const ByteString& keys) {
+    metadata_filter_.emplace(keys).Prepare(copy, include_annots);
   }
 
   // Captures the outline item |objnum| as AddObject() does, without following
@@ -303,8 +402,11 @@ class CaptureWriter {
           (IsBoundaryObject(object.Get()) && !pages_.contains(objnum))) {
         continue;
       }
-      if (RetainPtr<CPDF_Object> version = layer_->FindLayerVersion(objnum)) {
-        objects_[objnum] = std::move(version);
+      if (metadata_filter_) {
+        object = metadata_filter_->Filter(objnum, std::move(object));
+      }
+      if (layer_->FindLayerVersion(objnum)) {
+        objects_[objnum] = object;
       }
       if (outline_items_.contains(objnum)) {
         CollectItemReferences(object->AsDictionary());
@@ -340,21 +442,16 @@ class CaptureWriter {
       return object->WriteTo(archive, nullptr);
     }
     RetainPtr<CPDF_Dictionary> dict = ToDictionary(stream->GetDict()->Clone());
-    DataVector<uint8_t> raw;
+    auto read = pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
     if (stream_bytes == StreamBytes::kAsRead) {
-      auto read =
-          pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
       read->LoadAllDataFiltered();
-      raw = read->DetachData();
       for (const char* key : {"Filter", "DecodeParms", "DL"}) {
         dict->RemoveFor(key);
       }
-    } else if (stream->IsMemoryBased()) {
-      pdfium::span<const uint8_t> data = stream->GetInMemoryRawData();
-      raw.assign(data.begin(), data.end());
     } else {
-      raw = stream->ReadAllRawData();
+      read->LoadAllDataRaw();
     }
+    pdfium::span<const uint8_t> raw = read->GetSpan();
     dict->SetNewFor<CPDF_Number>("Length",
                                  pdfium::checked_cast<int>(raw.size()));
     return dict->WriteTo(archive, nullptr) &&
@@ -364,11 +461,12 @@ class CaptureWriter {
 
   UnownedPtr<CPDF_LayerDocument> const layer_;
   const StreamBytes stream_bytes_;
+  std::optional<MetadataFilter> metadata_filter_;
   std::set<uint32_t> outline_items_;
   std::set<uint32_t> pages_;
   std::set<uint32_t> visited_;
   std::deque<uint32_t> pending_;
-  std::map<uint32_t, RetainPtr<CPDF_Object>> objects_;
+  std::map<uint32_t, RetainPtr<const CPDF_Object>> objects_;
 };
 
 // A capture read back: its manifest and its objects, by number.
@@ -417,10 +515,14 @@ std::optional<Capture> ReadCapture(CPDF_LayerDocument* layer,
          objnum != static_cast<uint32_t>(own_page))) {
       return std::nullopt;
     }
-    // A stream read from the capture keeps its bytes in memory, as stored.
+    // A stream read from the capture keeps its bytes in memory, as stored,
+    // never a view of |data|.
     if (CPDF_Stream* stream = object->AsMutableStream();
-        stream && stream->IsFileBased()) {
-      stream->TakeData(stream->ReadAllRawData());
+        stream && !stream->BackingView()->IsSelfContained()) {
+      auto read =
+          pdfium::MakeRetain<CPDF_StreamAcc>(pdfium::WrapRetain(stream));
+      read->LoadAllDataRaw();
+      stream->SetData(read->GetSpan());
     }
     capture.objects[objnum] = std::move(object);
   }
@@ -637,6 +739,7 @@ EPDFDoc_ExportDictCanonicalToOwnedBuffer(FPDF_DOCUMENT document,
                                          uint32_t objnum,
                                          FPDF_BYTESTRING deep_keys,
                                          FPDF_BYTESTRING skip_keys,
+                                         FPDF_BYTESTRING skip_metadata_strings,
                                          unsigned long* out_size) {
   if (out_size) {
     *out_size = 0;
@@ -657,16 +760,21 @@ EPDFDoc_ExportDictCanonicalToOwnedBuffer(FPDF_DOCUMENT document,
   manifest->SetNewFor<CPDF_Name>("Kind", "Dict");
   manifest->SetNewFor<CPDF_Number>("Obj", pdfium::checked_cast<int>(objnum));
   RetainPtr<CPDF_Dictionary> value = ToDictionary(dict->Clone());
+  const auto deep = fxcrt::Split(ByteString(deep_keys ? deep_keys : ""), ' ');
+  CaptureWriter writer(layer, StreamBytes::kAsRead);
   for (const ByteString& key :
        fxcrt::Split(ByteString(skip_keys ? skip_keys : ""), ' ')) {
     if (!key.IsEmpty()) {
       value->RemoveFor(key.AsStringView());
     }
   }
+  if (skip_metadata_strings && *skip_metadata_strings) {
+    writer.SkipMetadataStrings(value.Get(),
+                               std::ranges::find(deep, "Annots") != deep.end(),
+                               skip_metadata_strings);
+  }
   manifest->SetFor("Value", value);
-  CaptureWriter writer(layer, StreamBytes::kAsRead);
-  for (const ByteString& key :
-       fxcrt::Split(ByteString(deep_keys ? deep_keys : ""), ' ')) {
+  for (const ByteString& key : deep) {
     if (!key.IsEmpty()) {
       writer.AddReachOf(value->GetObjectFor(key.AsStringView()).Get());
     }

@@ -1,0 +1,13 @@
+diff --git a/toolchain/apple/toolchain.gni b/toolchain/apple/toolchain.gni
+index 890208285..92f079256 100644
+--- a/toolchain/apple/toolchain.gni
++++ b/toolchain/apple/toolchain.gni
+@@ -931,7 +931,7 @@ template("single_apple_toolchain") {
+             "--const-gather-protocols-file $_const_gather_protocols_file " +
+             "--depfile-path $depfile --src-dir $_src_dir --gen-dir $_gen_dir " +
+             "--bridge-header {{bridge_header}} {{include_dirs}} " +
+-            "{{module_dirs}} {{framework_dirs}} {{swiftflags}} " +
++            "{{module_dirs}} {{swiftflags}} " +
+             "{{inputs}}$_extra_flags"
+ 
+         if (apple_tool_wrapper_script == "") {

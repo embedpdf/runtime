@@ -218,22 +218,30 @@ and the free list. Update sections (incremental saves) stay sparse.
 ### save-security
 **Rule.** Pending encryption settings belong to the document, not to a global. AES-256 encryption
 and password probing are ours. The file key, the `/U` and `/O` salts, every AES IV and every new
-half of the trailer's `/ID` come from `EPDF_FillSecureRandom`, the operating system's secure random
-source, never from `FX_Random` or `rand()`. When it fails, `EPDF_SetEncryption` or the save fails.
+half of the trailer's `/ID` come from `EPDF_FillSecureRandom`: the embedder's source when it set one
+(`FPDF_SetEntropySource`) and it succeeds, else the operating system's secure random source, never
+`FX_Random`'s generator or `rand()`. When both fail, `EPDF_SetEncryption` or the save fails.
 In WebAssembly the source is the host's `crypto.getRandomValues`, reached through our own bridge
-that reports failure where Emscripten's `getentropy` aborts the module.
+that reports failure where Emscripten's `getentropy` aborts the module. On Android it is
+`arc4random_buf`, as on Apple: bionic has it at every API level, `getrandom` only from API 28.
 **Why.** Saves on different threads must not share pending security state. `FX_Random` is a
 Mersenne Twister with a 32-bit seed (time, pid and a stack address outside Windows): the public
 salts give the seed away, and with it a file key, without the password. A new `/ID` half is what
 keeps a signed revision's digest from confirming a guess at the document (see `signatures`). An
-abort skips the save's cleanup and ends in an exception instead of a failed save.
+abort skips the save's cleanup and ends in an exception instead of a failed save. An embedder that
+sets a source chose it, and gets the bytes the exported function says it gets (Bob, Dec 20 2026,
+S23).
 **Where.** `CPDF_Document` pending security, `fpdf_save.cpp`, `cpdf_security_handler.cpp`,
 `cpdf_crypto_handler.cpp`, `CPDF_Encryptor` and its callers in `cpdf_string.cpp` and
 `cpdf_stream.cpp`, `CPDF_Creator::InitID` (`AppendNewIDHalf`),
-`core/fxcrt/epdf_secure_random.{h,cpp}`.
+`core/fxcrt/epdf_secure_random.{h,cpp}`, `FX_Random::FillFromEntropySource`, the note on
+`FPDF_SetEntropySource` in `public/fpdfview.h`.
 **Guarded by.** Encrypted save embedder tests (`EncryptedSavesShareNoKeyOrSalts`),
-`epdf_secure_random_unittest.cpp`; the thread soak's encrypted save. No fork suite runs
-WebAssembly, so nothing here covers the bridge.
+`epdf_secure_random_unittest.cpp` (the source first, the system when it fails), upstream's
+`FPDFViewEmbedderTest.SetEntropySource`; the thread soak's encrypted save. On iOS and Android,
+`run-target.sh` in the release workflow: two saves of a new document get different random `/ID`s,
+in a simulator and an emulator. No fork suite runs WebAssembly, so nothing here covers the
+bridge.
 **When upstream touches this.** The security handler and the save paths. New key, salt or IV bytes
 use `EPDF_FillSecureRandom` and fail when it fails. Two upstream draws still use `FX_Random`, and
 neither is secret: the `/Perms` filler bytes (encrypted under the file key) and the R≥5 branch of
@@ -406,9 +414,10 @@ view of it in `cpdf_appearancegenerator_common.cpp` (`GetAnnotBorderStyleInfo`, 
 (`fork-pristine.txt`); `upstream-preview.py` lists new upstream callers of `CPDF_GenerateAP::`, and
 upstream's commits to its generator. `epdf_widget_drawing_embeddertest.cpp` for a button's icon;
 its `AButtonIsSharedAsTheFormFillerSharesIt` runs upstream's form filler on the same buttons and
-compares the two. `CPDFGenerateAPTest.BorderArrayDrawsAsBorderStyleForEveryKind` draws every kind
-that has a border from both keys; the border setters' tests are in `epdf_annot_embeddertest.cpp`
-(`ABorderCallThatChangesNothingWritesNothing`, `ASharedBorderStyleIsNotWrittenInto`). An inline
+compares the two. `CPDFAppearanceGeneratorTest.BorderArrayDrawsAsBorderStyleForEveryKind` draws
+every kind that has a border from both keys; the border setters' tests are in
+`epdf_annot_embeddertest.cpp` (`ABorderCallThatChangesNothingWritesNothing`,
+`ASharedBorderStyleIsNotWrittenInto`). An inline
 `/DR` font: `EPDFFormEmbedderTest.AFillMakesAnInlineFormFontAnObject` and
 `AnInlineFormFontBecomesAnObjectInATransaction`. The failure path is covered by
 `EPDFAnnotEmbedderTest.FailedFreeTextAppearanceKeepsFormFontInline`.
@@ -618,14 +627,218 @@ rendering: keep the hooks.
 ## Build
 
 ### runtime-exports
-**Rule.** `FPDF_EXPORT` exports the public API in every build, not only in component builds.
+**Rule.** `FPDF_EXPORT` exports the public API in every build, not only in component builds. The
+iOS and Android libraries export that API and nothing else.
 **Why.** The runtime ships PDFium as one library (native shared libraries and wasm) built without
-`COMPONENT_BUILD`, and its `FPDF*` and `EPDF*` functions must stay exported.
-**Where.** `public/fpdfview.h`, the `FPDF_EXPORT` block.
+`COMPONENT_BUILD`, and its `FPDF*` and `EPDF*` functions must stay exported. An app loads a phone
+library next to its own C++ library and often its own FreeType; whatever else the library exports
+(FreeType's `FT_*`, the C++ library, the unwinder, compiler helpers) can clash with them.
+**Where.** `public/fpdfview.h`, the `FPDF_EXPORT` block. For iOS and Android, the
+`embedpdf_c_api_exports` config in `patches/embedpdf-runtime/shared-library.patch` and the lists in
+`patches/embedpdf-runtime/exports/`, which name the API by its prefixes (`FPDF`, `EPDF`, `FORM_`,
+`FSDK_`). On Android the config replaces `//build`'s default, which exports `JNI_OnLoad` alone. The
+desktop and wasm libraries don't use the lists.
 **Guarded by.** The runtime build and packaging (`scripts/embedpdf-runtime/`, the
-`release-libpdfium.yml` workflow).
+`release-libpdfium.yml` workflow). For iOS and Android, `check-exports.py`, which
+`package-target.sh` runs: the library's exports must equal the functions `public/*.h` declares for
+that build.
 **When upstream touches this.** Keep `FPDF_EXPORT` defined to the export attribute outside
-component builds; don't bring back the empty `#else` branch.
+component builds; don't bring back the empty `#else` branch. A public function with a new prefix
+needs the prefix in both lists; `check-exports.py` names the function until it has one.
+
+### apple-platforms
+**Rule.** What upstream builds for the Mac alone, and PDFium's code asks for on every Apple
+platform (`BUILDFLAG(IS_APPLE)`), is built for every Apple platform: its gn condition is
+`is_apple`. That is the Apple platform sources and CoreGraphics in `core/fxge`, and CoreFoundation
+in `core/fpdfapi/font` and in the library's own frameworks. AppKit stays the Mac's alone.
+**Why.** The runtime builds for iOS. There the font and Quartz code compiles in, and the sources
+and frameworks behind `is_mac` don't: the library doesn't link.
+**Where.** `core/fxge/BUILD.gn`, `core/fpdfapi/font/BUILD.gn`, the `pdfium` target in `BUILD.gn`.
+**Guarded by.** `release-libpdfium.yml` builds `ios-arm64` and `ios-sim-arm64` and runs the
+simulator library (`run-target.sh`).
+**When upstream touches this.** A new `is_mac` source list or framework for code under
+`BUILDFLAG(IS_APPLE)`: make it `is_apple`. What only the Mac has (AppKit) stays `is_mac`.
+
+### standalone-gn
+**Rule.** `gn gen` runs for Android and iOS in a standalone checkout. `:skia` asks for
+`//third_party/expat` only when `pdf_use_skia` is on, `:skia_opts` leaves its optimization to the
+`skia_source_set` template, and `testing/test.gni` reads `ios_automatically_manage_certs` only
+when `//build` declares it.
+**Why.** The redaction's `:redaction_pathops` lives in `skia/BUILD.gn`, so every build loads that
+file; upstream loads it only for a Skia build, and its `gn_check` group leaves `//skia` out on
+Android. A standalone checkout has no expat (crbug.com/pdfium/1832), and a template's invocation
+has no `configs` to take a config out of: either stopped `gn gen` for Android. The root `BUILD.gn`
+defines the test targets, so `test.gni`'s iOS branch runs in every iOS `gn gen`, and `//build` no
+longer declares that argument.
+**Where.** `skia/BUILD.gn` (`:skia`, `:skia_opts`), `testing/test.gni`.
+**Guarded by.** `release-libpdfium.yml` builds the four phone targets, `gn gen` first.
+**When upstream touches this.** When the standalone DEPS fetches expat, drop the gate. When
+upstream fixes `:skia_opts`'s Android block or the certificate check, take theirs.
+
+### rust-free-build
+**Rule.** The runtime builds without Rust. `pdfium.gni` doesn't require `enable_rust` or
+`enable_rust_cxx`, `sync-deps.sh` doesn't check out the Rust toolchain (`checkout_rust`), and PNG
+goes through libpng, which we keep after upstream removed it (`e469786aa`, Dec 14 2026): the
+`third_party/libpng` DEPS entry (we roll it ourselves), the `//third_party:png` group, and the
+libpng test codec (`testing/png_codec`, used when `enable_rust` is off).
+**Why.** Upstream requires Rust since `f9199d7cd` (Dec 11 2026). `//build` has no Rust toolchain
+for wasm (`chromium_toolchain_supports_platform = !is_wasm`), and the musl targets build with GCC:
+taking the requirement stops `gn gen` for every target. Our PNG encoder (`CPDF_Image::SetPng`,
+`EPDF_PNG_EncodeRGBA`) and the test binaries' golden images need a PNG codec. Rust support is a
+plan of its own.
+**Where.** `pdfium.gni`, `DEPS`, `third_party/BUILD.gn` (`:png`), `testing/png_codec/`,
+`scripts/embedpdf-runtime/sync-deps.sh`.
+**Guarded by.** `release-libpdfium.yml`: every target runs `gn gen` with `enable_rust` unset.
+**When upstream touches this.** A new upstream target that needs Rust in a file our builds load
+is gated on `enable_rust`. When another feature we build needs Rust, stop and ask: keeping the C++
+code is a growing fork, adopting Rust a project.
+
+### mobile-targets
+**Rule.** The iOS and Android libraries (`ios-arm64`, `ios-sim-arm64`, `android-arm64`,
+`android-x64`) are shared libraries with Chromium's C++ library linked in, like the desktop ones.
+They are built for iOS 17 and Android 10 (API level 29) and later, and each of those floors is set
+once, in `target-args.sh`. The Android libraries keep `//build`'s 16 KB page alignment and build
+on a Linux host only, as `//build` asserts. iOS builds with `use_blink=true` and applies
+`mac/build.patch` and `ios/build.patch` to `build/`.
+**Why.** An app gets one library with a C API and no C++ library to match. API level 29 is
+Chromium's own floor (`default_min_sdk_version`) and the first with native thread-local storage,
+which the thread-local globals use. Arm64 devices from Android 15 on can run with 16 KB pages.
+iOS 17 is our own choice, below `//build`'s default: no app has asked for an older iOS, and a
+floor can be lowered later without breaking an app, but not raised.
+`use_blink`: PDFium decodes JPEG with libjpeg_turbo, whose `BUILD.gn` asserts `use_blink`, and
+`//build` turns it off for iOS. Besides that, the arg only adds `-Wno-deprecated-declarations` and
+picks the test bundles' ICU data file: the library is byte-identical either way. `mac/build.patch`:
+its header padding lets packaging rewrite the install name. (Apple libraries link the system
+libc++abi since the S23 build roll, as Chromium's do; Chromium's libc++ stays inside.)
+`ios/build.patch` takes `{{framework_dirs}}` out of the swift
+tool's command: build commit 1bfb3b1e2 put it there for a `gn` change the pinned `gn` doesn't
+have, and no iOS `gn gen` runs with it.
+**Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `package-target.sh`,
+`patches/embedpdf-runtime/ios/build.patch` (made against `build/` with `mac/build.patch` applied).
+**Guarded by.** `scripts/embedpdf-runtime/tests/target-args.test.sh`, which holds every target's
+gn args, floors included; `check-exports.py` and `check-globals.py` on the built libraries;
+`check-android-library.py`, which `package-target.sh` runs on each Android library before it writes
+the archive: the library is of its ABI by its ELF header, every LOAD segment is aligned to 16 KB,
+it exports no JNI function (`Java_*`, `JNI_OnLoad`, `JNI_OnUnload`), and it needs only libc, libm,
+libdl and liblog; `run-target.sh` on each released archive: it links a C program at the archive's
+floor, and runs it in an iOS simulator (`ios-sim-arm64`) and in an Android emulator at that API
+level (`android-x64`); both rows must run it (`EMBEDPDF_MUST_RUN`).
+**When upstream touches this.** Drop `ios/build.patch` once DEPS' `gn_version` includes gn change
+29340 (`{{framework_dirs}}` for the swift tool). Drop `use_blink=true` when libjpeg_turbo's assert
+goes. A new floor or iOS deployment default in `//build` changes nothing here: the floors are ours.
+
+### wasm-exceptions
+**Rule.** `wasm32-eh` is `wasm32` built for WebAssembly's exception handling: the same gn args,
+with `patches/embedpdf-runtime/wasm/config-eh.gn` in place of `wasm/config.gn`, which compiles
+with `-fwasm-exceptions` and `-sSUPPORT_LONGJMP=wasm`. It builds with emsdk 4.0.0; `wasm32` stays
+on 3.1.72. Each wasm target's emsdk is set once, in `emsdk-version.sh`: `build-target.sh` refuses a
+wasm build on another one, the release workflow installs it, and the archive's
+`BUILD-METADATA.json` names it (`emsdkVersion`).
+**Why.** A program whose own code uses WebAssembly exceptions links with `-fwasm-exceptions`.
+Rust's standard library for `wasm32-unknown-emscripten` is one: it imports `__cpp_exception` as a
+WebAssembly tag. `wasm32` builds PDFium's `setjmp`/`longjmp` (libpng's and libjpeg's error
+handling) on emscripten's JavaScript emulation, `SUPPORT_LONGJMP=emscripten`, which em++ refuses
+with `-fwasm-exceptions` (`SUPPORT_LONGJMP=emscripten is not compatible with -fwasm-exceptions`);
+with `SUPPORT_LONGJMP=wasm` the link stops on `emscripten_longjmp`. Built with
+`SUPPORT_LONGJMP=wasm`, PDFium and the program use one mechanism. The archive's objects are in
+the legacy encoding, which emsdk 4.0.0 emits; the program's link picks the encoding it ships, and
+`-sWASM_LEGACY_EXCEPTIONS=0` there translates to the standard one (`try_table`, `exnref`).
+`wasm32` is unchanged for every program that links it today.
+**Where.** `scripts/embedpdf-runtime/target-args.sh`, `apply-patches.sh`, `unapply-patches.sh`,
+`emsdk-version.sh`, `build-target.sh`, `package-target.sh`, `patches/embedpdf-runtime/wasm/`.
+**Guarded by.** `tests/target-args.test.sh`: `wasm32-eh`'s goldens equal `wasm32`'s.
+`tests/emsdk-version.test.sh`. `release-libpdfium.yml` builds `wasm32-eh` with its emsdk.
+**When upstream touches this.** A change to `wasm/config.gn` goes into `config-eh.gn` too.
+
+### release-contents
+**Rule.** A release holds, for each target, the one library as every package for that platform
+ships it, with its headers, licences and build arguments (`package-target.sh`'s archive), and a
+manifest that lists them. It publishes to no registry and holds no package for a language or a
+registry (npm, NuGet, Maven, a Swift package): those are made where they are published, from the
+archives. Apple is the one exception in form: an app can't ship a bare dynamic library, so the
+release also holds `EmbedPDFRuntime.xcframework.zip`, made from the iOS and macOS archives without
+building again. At the zip's root is an XCFramework with a slice for iOS devices, one for the iOS
+simulator and one for macOS: each a framework named `EmbedPDFRuntime` with every C header of
+`public/` in one module, an `Info.plist` at the archive's floor and a privacy manifest. The iOS
+slices are flat, with the install name `@rpath/EmbedPDFRuntime.framework/EmbedPDFRuntime`; the
+simulator slice is signed ad hoc, the device slice is unsigned. The macOS slice joins
+`darwin-arm64` and `darwin-x64` into one universal library, in the versioned layout (`Versions/A`,
+with symbolic links at the top, which the zip keeps), with the install name
+`@rpath/EmbedPDFRuntime.framework/Versions/A/EmbedPDFRuntime`, signed ad hoc. Its floor is the
+darwin archives' `mac_deployment_target`, set once in `target-args.sh` next to the phone floors.
+The manifest lists the XCFramework under `xcframework` (url and
+SHA-256), apart from `artifacts`. The bundle identifier, the version and the privacy declarations
+are set once, at the top of `package-xcframework.sh`. Every file a release lists is of the
+manifest's commit, as the file says (an archive's `BUILD-METADATA.json`, each framework's
+`EmbedPDFRuntimeCommit`), read by one helper, `release-file-commit.py`; each target has one archive.
+**Why.** Packages for languages and registries differ in layout, naming and versioning, and each is
+made and published where it is used. Made from one archive per target, they all ship the tested
+library, and the checks on it stay here. Swift Package Manager takes a binary target as a zipped
+XCFramework (url and checksum, the zip's SHA-256), and Xcode takes it as a framework to drag in.
+App Store validation wants dot-separated integer versions and releases are named by commit, so the
+version is the commit's UTC date. Apple wants a privacy manifest in every third-party framework,
+giving a reason for each required-reason API it calls; it asks for the reasons on iOS, iPadOS,
+tvOS, visionOS and watchOS, not macOS, but the macOS library calls the same functions for the same
+ends, and its slice says so too. `mac_deployment_target` is also `//build`'s default: stating it
+changes no file `gn gen` writes for the darwin targets. A Windows library that imports only
+Windows' own DLLs needs no Visual C++ runtime installed next to the app. `artifacts` keeps one key
+per target. A release is named by its commit, and its tests ran on that commit's files: the jobs of
+a run start at different times and a re-run later still, so a file of another commit would ship
+code nothing tested under the release's name.
+**Where.** `scripts/embedpdf-runtime/package-xcframework.sh`, `archive-arg.sh`,
+`release-file-commit.py`, `write-manifest.sh`, `run-target.sh`, `target-args.sh`,
+`testing/tools/epdf_run_target.c` and `epdf_run_target.swift`, and the `upstream-gate`, `apple`,
+`run` and `release` jobs of `release-libpdfium.yml`: every job checks out the commit the gate job
+checked out.
+**Guarded by.** `package-xcframework.sh` in the `apple` job: the archives are of the
+checked-out commit; each library's `LC_BUILD_VERSION` matches its `Info.plist` floor (each darwin
+library before they are joined, both of the same floor); each slice imports as one module from
+Objective-C, C, C++ and Swift (the macOS slice for arm64 and x86_64), and its library calls no
+required-reason API the privacy manifest doesn't declare (Apple's C functions, also as a libSystem
+variant such as `fstat$INODE64`, the CoreFoundation and Foundation date and capacity keys,
+`CFPreferences…`, Objective-C); the simulator and macOS slices' signatures verify.
+`run-target.sh` in the `apple` and `run` jobs: a Swift program built against each slice at the
+archive's floor, with linker warnings fatal, run in the iOS simulators and on the Mac runner (x86_64
+under Rosetta) and linked for devices; on macOS the C program runs against the slice too. In the
+Windows rows, before the C program is linked, the archive's DLL must be for the row's machine and
+import only kernel32, user32, gdi32, advapi32 and bcrypt, read with the `llvm-objdump` that comes
+with the runner's clang. The C program then runs if the machine's CPU, as `IsWow64Process2` gives
+it, is the row's: asked another way, an emulated process gets the emulated CPU. Every row but
+`ios-arm64` and `android-arm64` sets `EMBEDPDF_MUST_RUN`, so a runner that can't run its target
+fails the row.
+`write-manifest.sh` writes no manifest without the XCFramework, nor with a file of another commit
+or a second archive of a target (`tests/write-manifest.test.py`, in the release gate).
+**When upstream touches this.** A new public header joins the module: the umbrella header lists
+every `public/*.h`. When packaging stops on a required-reason symbol, find the code that uses it
+and what for, and add the reason to the privacy manifest (review). When the Windows check stops on
+a new import, find what brings it in; a DLL that ships with every Windows the library supports can
+join the list (review).
+
+### required-reason-apis
+**Rule.** Code the Apple libraries run calls one of Apple's required-reason APIs only where a reason
+in the privacy manifest describes the call. The font folder scan (`FX_PosixFolder::GetNextFile`)
+tells a folder from a file without `stat`: `access(path, F_OK)` fails where `stat` does, so an entry
+the scan can't reach (a dangling link, a loop, a link through a file) still ends it; the entry's
+type from `readdir` says folder or not, and a symbolic link, or an entry the file system gives no
+type for (`DT_UNKNOWN`), is a folder when its path resolves with a slash after it. Every POSIX build
+does this but WebAssembly, which keeps `stat`.
+**Why.** Apple asks for a reason for each required-reason API a framework calls; the file timestamp
+category lists `stat`, `fstat`, `fstatat`, `lstat` and the `getattrlist` family, not `access` or
+`readdir`. The manifest's reasons, files in the app's containers (C617.1) and files the user
+granted (3B52.1), describe a document the app opens, not the system's font folders. One rule for
+every native POSIX target, so the Linux source tests run the code the Apple libraries ship.
+Emscripten's file system resolves a file's path with a slash after it (`access("file/")`
+succeeds), and no privacy manifest applies there.
+**Where.** `core/fxcrt/fx_folder_posix.cpp`; the manifest and its declared symbols in
+`package-xcframework.sh` (release-contents).
+**Guarded by.** `epdf_folder_unittest.cpp` (`EPDFFolderTest`): every kind of entry gets the answer
+`stat` gives it, call by call, links, a FIFO and a folder without permissions included.
+`package-xcframework.sh` in the `apple` job: each library imports exactly the declared
+required-reason symbols.
+**When upstream touches this.** Keep `GetNextFile` free of the file timestamp APIs when taking
+upstream's change to it. When packaging stops on a new required-reason symbol, find the code that
+calls it: use an API off Apple's list that answers the same, or give the call's reason in the
+manifest (release-contents, review).
 
 ## Elsewhere
 

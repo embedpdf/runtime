@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -61,7 +62,8 @@ class CPDF_Font : public Retainable, public Observable {
         RetainPtr<CPDF_Stream> pFormStream) = 0;
   };
 
-  static constexpr uint32_t kInvalidCharCode = static_cast<uint32_t>(-1);
+  static constexpr uint32_t kInvalidCharCode =
+      std::numeric_limits<uint32_t>::max();
 
   // |pFactory| only required for Type3 fonts.
   static RetainPtr<CPDF_Font> Create(CPDF_Document* doc,
@@ -101,12 +103,13 @@ class CPDF_Font : public Retainable, public Observable {
   virtual uint32_t GetNextChar(ByteStringView pString, size_t* pOffset) const;
   virtual size_t CountChar(ByteStringView pString) const;
   virtual void AppendChar(ByteString* buf, uint32_t charcode) const;
-  virtual int GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) = 0;
+  virtual uint32_t GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) = 0;
 #if BUILDFLAG(IS_APPLE)
-  virtual int GlyphFromCharCodeExt(uint32_t charcode);
+  virtual uint32_t GlyphFromCharCodeExt(uint32_t charcode);
 #endif
   virtual WideString UnicodeFromCharCode(uint32_t charcode) const;
-  virtual uint32_t CharCodeFromUnicode(wchar_t Unicode) const;
+  // Returns the charcode, or `kInvalidCharCode` on error.
+  virtual uint32_t CharCodeFromUnicode(uint32_t unicode) const;
   virtual bool HasFontWidths() const;
 
   bool ShouldUseFont(uint32_t glyph_id, bool has_to_unicode) const;
@@ -133,7 +136,7 @@ class CPDF_Font : public Retainable, public Observable {
   int GetTypeDescent() const { return descent_; }
   int GetStringWidth(ByteStringView pString);
   uint32_t FallbackFontFromCharcode(uint32_t charcode);
-  int FallbackGlyphFromCharcode(int fallbackFont, uint32_t charcode);
+  uint32_t FallbackGlyphFromCharcode(int fallbackFont, uint32_t charcode);
   int GetFontFlags() const { return flags_; }
   int GetItalicAngle() const { return italic_angle_; }
 

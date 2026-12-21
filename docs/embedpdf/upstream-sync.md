@@ -62,6 +62,7 @@ All commands run from the fork's root.
    bash scripts/embedpdf-runtime/build-target.sh <target>
    python3 scripts/embedpdf-runtime/check-globals.py out/embedpdf-runtime/<target>/libembedpdf.{so,dylib}
    bash scripts/embedpdf-runtime/build-target.sh wasm32
+   bash scripts/embedpdf-runtime/build-target.sh wasm32-eh   # with emsdk 4.0.0 active
    ```
    - Run `apply-patches.sh` for every target. A `DEPS` roll can break a patch;
      refresh it and say so in the report.
@@ -73,7 +74,21 @@ All commands run from the fork's root.
    - A moved pixel golden is listed with the upstream commit that moved it.
    - After building, run `unapply-patches.sh <target>` and remove
      `BUILD.gn.orig`, so only the merge is committed.
-7. **Open a PR into `embedpdf/main`** with the report.
+7. **Run the release workflow on the branch**, without a release. It builds
+   and checks every target, the phone ones included, which nothing above does.
+   Push the branch, then:
+   ```bash
+   gh workflow run release-libpdfium.yml --ref embedpdf/sync/<target> \
+     -f ref=embedpdf/sync/<target> -f release=false
+   ```
+   Link the run in the report. A failure is fixed on the branch, like a failed
+   test. A job GitHub cancelled before its first step, for want of a runner
+   (its note: "not acquired by Runner"), is not one: `rerun-lost-jobs.yml`
+   re-runs the failed jobs, up to attempt 4 of the run, and after that they
+   are re-run by hand (`gh run rerun <run id> --failed`). Every job, a re-run
+   one too, builds the commit the gate job checked out, so a push to the
+   branch during the run changes nothing in it.
+8. **Open a PR into `embedpdf/main`** with the report.
 
 ## Release gates
 
@@ -84,9 +99,37 @@ All commands run from the fork's root.
   fails when the oldest one landed more than 2 days ago. The release notes carry
   the list, and the manifest the upstream commit the release is based on.
 - **Fork tags** (`check-fork-tags.py --strict`).
+- **Target args** (`tests/target-args.test.sh`): every target's gn args,
+  floors included.
+- **Emsdk versions** (`tests/emsdk-version.test.sh`): each wasm target's
+  emsdk, which its build row installs and `build-target.sh` checks.
+- **One commit** (`write-manifest.sh`, tested by
+  `tests/write-manifest.test.py`): the manifest lists only files of its
+  commit, one archive per target.
 - **Layer mode** on the Linux test build (`run_layer_mode.py`).
-- **Writable globals** on the linux-x64 library (`check-globals.py`).
+- **Writable globals** on the linux-x64 library and the four phone libraries
+  (`check-globals.py`).
 - **ThreadSanitizer soak** (`pdfium-tsan-thread-soak.yml`).
+- **Android libraries** (`check-android-library.py`, before the archive is
+  written): of their ABI, every LOAD segment aligned to 16 KB, no JNI function
+  exported, and only libc, libm, libdl and liblog needed.
+- **XCFramework** (`package-xcframework.sh`), from the uploaded iOS and macOS
+  archives: each slice imports as one module from Objective-C, C, C++ and
+  Swift (the macOS slice for arm64 and x86_64), and calls no required-reason
+  API the privacy manifest doesn't declare.
+- **Windows libraries** (`run-target.sh`, before the C program is linked):
+  each DLL is for its machine and imports only kernel32, user32, gdi32,
+  advapi32 and bcrypt, so an app that ships it needs no Visual C++ runtime
+  installed.
+- **App libraries** (`run-target.sh`), from the uploaded archives: a C
+  program built against each phone, Mac and Windows archive at its floor, run
+  in an iOS simulator (`ios-sim-arm64`), in an Android emulator at the floor's
+  API level (`android-x64`), on the Mac runner (`darwin-arm64`, and
+  `darwin-x64` under Rosetta) and on a Windows runner of each CPU.
+  `ios-arm64` and `android-arm64` are linked only; every other row must run
+  its program (`EMBEDPDF_MUST_RUN`), so a runner that can't run its target
+  fails. The iOS and macOS rows also build a Swift program against their
+  XCFramework slice and run it, and the macOS rows the C program too.
 
 **The override.** When a sync can't land before a release, set
 `upstream_gate_override_reason`. The release then publishes with a warning, and

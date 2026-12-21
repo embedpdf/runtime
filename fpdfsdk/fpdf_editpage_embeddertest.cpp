@@ -8,6 +8,7 @@
 #include <string>
 
 #include "core/fxcrt/fx_system.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxge/cfx_renderdevice.h"
 #include "public/fpdf_progressive.h"
 #include "testing/embedder_test.h"
@@ -285,7 +286,7 @@ TEST_F(FPDFEditPageEmbedderTest, DashingArrayAndPhase) {
 
     // `get_array` should be modified only up to dash_count
     for (int i = 0; i < 3; i++) {
-      EXPECT_FLOAT_EQ(static_cast<float>(i + 1), get_array[i]);
+      EXPECT_FLOAT_EQ(pdfium::strict_cast<float>(i + 1), get_array[i]);
     }
     EXPECT_FLOAT_EQ(-1.0f, get_array[3]);
 
@@ -734,4 +735,72 @@ TEST_F(FPDFEditPageEmbedderTest, GenerateContentClearsRenderContext) {
 
   int cont_rv = FPDF_RenderPage_Continue(page.get(), &pause);
   EXPECT_EQ(cont_rv, FPDF_RENDER_FAILED);
+}
+
+TEST_F(FPDFEditPageEmbedderTest, SaveKeepsColorSpaceInitialColor) {
+  // The content generator only writes DeviceRGB and DeviceGray colors.
+  static constexpr int kDeviceRgbBoxIndex = 2;
+  static constexpr int kDeviceGrayBoxIndex = 3;
+
+  unsigned int rgb_box_r;
+  unsigned int rgb_box_g;
+  unsigned int rgb_box_b;
+  unsigned int gray_box_r;
+  unsigned int gray_box_g;
+  unsigned int gray_box_b;
+  unsigned int a;
+  {
+    ASSERT_TRUE(OpenDocument("colorspace_initial_color.pdf"));
+    ScopedPage page = LoadScopedPage(0);
+    ASSERT_TRUE(page);
+
+    // Each box sets a red fill color and then selects its color space with
+    // `cs`, which resets the fill color to the initial color of that color
+    // space. That is black for both DeviceRGB and DeviceGray.
+    FPDF_PAGEOBJECT rgb_box =
+        FPDFPage_GetObject(page.get(), kDeviceRgbBoxIndex);
+    ASSERT_TRUE(FPDFPageObj_GetFillColor(rgb_box, &rgb_box_r, &rgb_box_g,
+                                         &rgb_box_b, &a));
+    EXPECT_EQ(0u, rgb_box_r);
+    EXPECT_EQ(0u, rgb_box_g);
+    EXPECT_EQ(0u, rgb_box_b);
+    EXPECT_EQ(255u, a);
+    FPDF_PAGEOBJECT gray_box =
+        FPDFPage_GetObject(page.get(), kDeviceGrayBoxIndex);
+    ASSERT_TRUE(FPDFPageObj_GetFillColor(gray_box, &gray_box_r, &gray_box_g,
+                                         &gray_box_b, &a));
+    EXPECT_EQ(0u, gray_box_r);
+    EXPECT_EQ(0u, gray_box_g);
+    EXPECT_EQ(0u, gray_box_b);
+    EXPECT_EQ(255u, a);
+
+    // Marks the content stream as dirty.
+    FPDFPageObj_Transform(rgb_box, 1, 0, 0, 1, 0, 0);
+    ASSERT_TRUE(FPDFPage_GenerateContent(page.get()));
+    ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
+  }
+
+  ScopedSavedDoc saved_document = OpenScopedSavedDocument();
+  ASSERT_TRUE(saved_document);
+  ScopedSavedPage saved_page = LoadScopedSavedPage(0);
+  ASSERT_TRUE(saved_page);
+
+  unsigned int r;
+  unsigned int g;
+  unsigned int b;
+  FPDF_PAGEOBJECT rgb_box =
+      FPDFPage_GetObject(saved_page.get(), kDeviceRgbBoxIndex);
+  ASSERT_TRUE(FPDFPageObj_GetFillColor(rgb_box, &r, &g, &b, &a));
+  EXPECT_EQ(rgb_box_r, r);
+  EXPECT_EQ(rgb_box_g, g);
+  EXPECT_EQ(rgb_box_b, b);
+  EXPECT_EQ(255u, a);
+
+  FPDF_PAGEOBJECT gray_box =
+      FPDFPage_GetObject(saved_page.get(), kDeviceGrayBoxIndex);
+  ASSERT_TRUE(FPDFPageObj_GetFillColor(gray_box, &r, &g, &b, &a));
+  EXPECT_EQ(gray_box_r, r);
+  EXPECT_EQ(gray_box_g, g);
+  EXPECT_EQ(gray_box_b, b);
+  EXPECT_EQ(255u, a);
 }

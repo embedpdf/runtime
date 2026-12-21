@@ -5,6 +5,7 @@
 import("//build/config/features.gni")
 import("//build/config/freetype/freetype.gni")
 import("//build/config/ui.gni")
+import("//build/rust/rust_static_library.gni")
 import("//testing/test.gni")
 import("//third_party/skia/gn/codec.gni")
 import("//third_party/skia/gn/shared_sources.gni")
@@ -17,10 +18,6 @@ if (current_cpu == "arm") {
 }
 if (current_cpu == "mipsel" || current_cpu == "mips64el") {
   import("//build/config/mips.gni")
-}
-
-if (pdf_enable_fontations || pdf_enable_rust_png) {
-  import("//build/rust/rust_static_library.gni")
 }
 
 if (pdf_use_partition_alloc) {
@@ -54,12 +51,15 @@ if (pdf_enable_fontations) {
   }
 }
 
-if (pdf_enable_rust_bmp || pdf_enable_rust_png) {
-  # TODO(https://crbug.com/448663461): Deduplicate `rust_png_ffi` and
-  # `rust_png_ffi_cpp` target definitions (the exact same target definitions
-  # are present in Chromium's //skia/BUILD.gn` and here in PDFium's
-  # `//skia/BUILD.gn`).
+# TODO(https://crbug.com/448663461): Deduplicate `rust_png_ffi` and
+# `rust_png_ffi_cpp` target definitions (the exact same target definitions
+# are present in Chromium's //skia/BUILD.gn` and here in PDFium's
+# `//skia/BUILD.gn`).
 
+# EmbedPDF(rust-free-build): a Rust target asserts `enable_rust` when its file
+# loads, and every build loads this one (for `:redaction_pathops`). Without
+# Rust, Skia has no PNG codec; our builds don't build Skia.
+if (enable_rust) {
   rust_static_library("rust_common_ffi") {
     visibility = [ ":*" ]
     crate_name = "skia_rust_common"
@@ -83,81 +83,90 @@ if (pdf_enable_rust_bmp || pdf_enable_rust_png) {
     configs -= [ "//build/config/compiler:chromium_code" ]
     configs += [
       ":skia_config",
+      ":skia_library_config",
       "//build/config/compiler:no_chromium_code",
     ]
 
     # This uses Skia files, but can't depend on :skia w/o introducing a cycle
     check_includes = false
   }
+}
 
-  if (pdf_enable_rust_bmp) {
-    rust_static_library("rust_bmp_ffi") {
-      visibility = [ ":*" ]
-      allow_unsafe = true  # For FFI
-      crate_root = skia_codec_rust_bmp_ffi_crate_root
-      sources = skia_codec_rust_bmp_ffi_rs_srcs
-      cxx_bindings = skia_codec_rust_bmp_ffi_cxx_bridge_srcs
-      public_deps = [ ":rust_bmp_ffi_cpp" ]
-      deps = [
-        ":rust_common_ffi",
-        "//third_party/rust/image/v0_25:lib",
-      ]
-      edition = "2021"
-      configs -= [ "//build/config/compiler:chromium_code" ]
-      configs += [
-        ":skia_config",
-        "//build/config/compiler:no_chromium_code",
-      ]
-    }
-
-    source_set("rust_bmp_ffi_cpp") {
-      visibility = [ ":*" ]
-      configs -= [ "//build/config/compiler:chromium_code" ]
-      configs += [
-        ":skia_config",
-        "//build/config/compiler:no_chromium_code",
-      ]
-    }
+if (pdf_enable_rust_bmp) {
+  rust_static_library("rust_bmp_ffi") {
+    visibility = [ ":*" ]
+    allow_unsafe = true  # For FFI
+    crate_root = skia_codec_rust_bmp_ffi_crate_root
+    sources = skia_codec_rust_bmp_ffi_rs_srcs
+    cxx_bindings = skia_codec_rust_bmp_ffi_cxx_bridge_srcs
+    public_deps = [ ":rust_bmp_ffi_cpp" ]
+    deps = [
+      ":rust_common_ffi",
+      "//third_party/rust/image/v0_25:lib",
+    ]
+    edition = "2021"
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [
+      ":skia_config",
+      "//build/config/compiler:no_chromium_code",
+    ]
   }
 
-  if (pdf_enable_rust_png) {
-    rust_static_library("rust_png_ffi") {
-      visibility = [ ":*" ]
-      allow_unsafe = true  # For FFI
-      crate_root = skia_codec_rust_png_ffi_crate_root
-      sources = skia_codec_rust_png_ffi_rs_srcs
-      cxx_bindings = skia_codec_rust_png_ffi_cxx_bridge_srcs
-      public_deps = [ ":rust_png_ffi_cpp" ]
-      deps = [
-        ":rust_common_ffi",
-        "//third_party/rust/png/v0_18:lib",
-      ]
-      edition = "2021"
-      configs -= [ "//build/config/compiler:chromium_code" ]
-      configs += [
-        ":skia_config",
-        "//build/config/compiler:no_chromium_code",
-      ]
-    }
+  source_set("rust_bmp_ffi_cpp") {
+    visibility = [ ":*" ]
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [
+      ":skia_config",
+      "//build/config/compiler:no_chromium_code",
+    ]
+  }
+}
 
-    source_set("rust_png_ffi_cpp") {
-      visibility = [ ":*" ]
-      public = skia_codec_rust_png_ffi_cpp_hdrs
-      configs -= [ "//build/config/compiler:chromium_code" ]
-      configs += [
-        ":skia_config",
-        "//build/config/compiler:no_chromium_code",
-      ]
-    }
+# EmbedPDF(rust-free-build): see `rust_common_ffi`.
+if (enable_rust) {
+  rust_static_library("rust_png_ffi") {
+    visibility = [ ":*" ]
+    allow_unsafe = true  # For FFI
+    crate_root = skia_codec_rust_png_ffi_crate_root
+    sources = skia_codec_rust_png_ffi_rs_srcs
+    cxx_bindings = skia_codec_rust_png_ffi_cxx_bridge_srcs
+    public_deps = [ ":rust_png_ffi_cpp" ]
+    deps = [
+      ":rust_common_ffi",
+      "//third_party/rust/png/v0_18:lib",
+    ]
+    edition = "2021"
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [
+      ":skia_config",
+      "//build/config/compiler:no_chromium_code",
+    ]
+  }
+
+  source_set("rust_png_ffi_cpp") {
+    visibility = [ ":*" ]
+    public = skia_codec_rust_png_ffi_cpp_hdrs
+    configs -= [ "//build/config/compiler:chromium_code" ]
+    configs += [
+      ":skia_config",
+      "//build/config/compiler:no_chromium_code",
+    ]
   }
 }
 
 # External-facing config for dependent code.
 config("skia_config") {
-  include_dirs = [ "//third_party/skia" ]
+  include_dirs = [
+    "//third_party/skia",
+    "$root_gen_dir/third_party/skia",
+  ]
 
   defines = [
     "SK_USER_CONFIG_HEADER=\"../../skia/config/SkPdfiumUserConfig.h\"",
+    "SK_CODEC_DECODES_PNG",
+    "SK_CODEC_DECODES_PNG_WITH_RUST",
+    "SK_CODEC_ENCODES_PNG",
+    "SK_CODEC_ENCODES_PNG_WITH_RUST",
     "SK_DISABLE_LEGACY_INIT_DECODERS",
     "SK_DISABLE_LEGACY_PNG_WRITEBUFFER",
     "SK_DISABLE_LEGACY_XPS_FACTORIES",
@@ -205,21 +214,8 @@ config("skia_config") {
     defines += [ "GR_GL_FUNCTION_TYPE=__stdcall" ]
   }
 
-  if (pdf_enable_fontations || pdf_enable_rust_png) {
-    include_dirs += [ "$root_gen_dir/third_party/skia" ]
-  }
-
   if (pdf_enable_rust_bmp) {
     defines += [ "SK_CODEC_DECODES_BMP_WITH_RUST" ]
-  }
-
-  if (pdf_enable_rust_png) {
-    defines += [
-      "SK_CODEC_DECODES_PNG",
-      "SK_CODEC_DECODES_PNG_WITH_RUST",
-      "SK_CODEC_ENCODES_PNG",
-      "SK_CODEC_ENCODES_PNG_WITH_RUST",
-    ]
   }
 }
 
@@ -233,9 +229,6 @@ config("skia_library_config") {
 
   if (pdf_enable_freetype && use_blink && !use_system_freetype) {
     defines += [ "SK_FREETYPE_MINIMUM_RUNTIME_VERSION=(((FREETYPE_MAJOR) * 0x01000000) | ((FREETYPE_MINOR) * 0x00010000) | ((FREETYPE_PATCH) * 0x00000100))" ]
-  }
-  if (pdf_enable_freetype && use_blink) {
-    defines += [ "SK_TYPEFACE_FACTORY_FREETYPE" ]
   }
   if (is_win) {
     defines += [ "SK_TYPEFACE_FACTORY_DIRECTWRITE" ]
@@ -303,6 +296,10 @@ config("skia_library_config") {
 # files, while the explicitly listed core files are its path/stroke dependency
 # closure. Keep this list narrow so adding an unrelated file to Skia core cannot
 # silently pull rendering or font dependencies into the runtime.
+#
+# No SkOpts.cpp and no :skia_opts: nothing here calls SkOpts, and on x64
+# :skia_opts links SkOpts_ml3.cpp, which pulls in SkOpts.cpp and, since the
+# Dec 2026 Skia roll, its Init() calls into blitters this library leaves out.
 static_library("redaction_pathops") {
   visibility = [ "//core/fpdfapi/edit:*" ]
   check_includes = false
@@ -336,7 +333,6 @@ static_library("redaction_pathops") {
     "//third_party/skia/src/core/SkMalloc.cpp",
     "//third_party/skia/src/core/SkMatrix.cpp",
     "//third_party/skia/src/core/SkMatrixInvert.cpp",
-    "//third_party/skia/src/core/SkOpts.cpp",
     "//third_party/skia/src/core/SkPath.cpp",
     "//third_party/skia/src/core/SkPathBuilder.cpp",
     "//third_party/skia/src/core/SkPathData.cpp",
@@ -391,12 +387,28 @@ static_library("redaction_pathops") {
     "//build/config/compiler:no_chromium_code",
   ]
   public_configs = [ ":skia_config" ]
+}
 
-  deps = [ ":skia_opts" ]
+# Split out into separate target to mirror Chromium's //skia/BUILD.gn.
+source_set("skia_core_public_headers") {
+  public = skia_core_public
+  public += skia_pathops_public
+  public += skia_codec_public
+  public += skia_codec_rust_png_public
+  public += skia_encode_public
+  public += skia_encode_rust_png_public
 }
 
 component("skia") {
   deps = []
+
+  # EmbedPDF(rust-free-build): see `rust_common_ffi`.
+  if (enable_rust) {
+    deps += [
+      ":rust_common_ffi",
+      ":rust_png_ffi",
+    ]
+  }
 
   sources = [
     # PDFium sources.
@@ -405,7 +417,6 @@ component("skia") {
   ]
 
   # The skia sources values are relative to the skia_dir, so we need to rebase.
-  sources += skia_core_public
   sources += skia_pathops_sources
   sources += skia_sksl_pipeline_sources
   sources += skia_sksl_codegen_sources
@@ -551,17 +562,24 @@ component("skia") {
   if (pdf_use_partition_alloc) {
     deps += [ "../third_party:pdfium_pa" ]
   }
-  public_deps = [ ":skia_core_and_effects" ]
+  public_deps = [
+    ":skia_core_and_effects",
+    ":skia_core_public_headers",
+  ]
 
   if (is_linux || is_chromeos) {
     deps += [ "//third_party/icu:icuuc" ]
   }
 
   if (is_android) {
-    deps += [
-      "//third_party/cpu_features:ndk_compat",
-      "//third_party/expat",
-    ]
+    deps += [ "//third_party/cpu_features:ndk_compat" ]
+
+    # EmbedPDF(standalone-gn): a standalone checkout has no expat
+    # (crbug.com/pdfium/1832), and every build loads this file for
+    # :redaction_pathops. Only a Skia build asks for it.
+    if (pdf_use_skia) {
+      deps += [ "//third_party/expat" ]
+    }
     if (!is_debug) {
       configs -= [ "//build/config/compiler:default_optimization" ]
       configs += [ "//build/config/compiler:optimize_max" ]
@@ -586,27 +604,11 @@ component("skia") {
   }
 
   sources += skia_codec_png_base
-  sources += skia_codec_public
   sources += skia_codec_shared
   sources += skia_encode_png_base
-  sources += skia_encode_public
   sources += skia_encode_srcs
-
-  if (pdf_enable_rust_png) {
-    sources += skia_codec_rust_png
-    sources += skia_codec_rust_png_public
-    sources += skia_encode_rust_png_public
-    sources += skia_encode_rust_png_srcs
-    deps += [
-      ":rust_common_ffi",
-      ":rust_png_ffi",
-    ]
-  } else {
-    sources += skia_codec_libpng_srcs
-    sources += skia_encode_libpng_srcs
-    sources += skia_encode_png_public
-    deps += [ "../third_party:png" ]
-  }
+  sources += skia_codec_rust_png
+  sources += skia_encode_rust_png_srcs
 }
 
 # Template for things that are logically part of :skia, but need to be split out
@@ -694,15 +696,12 @@ skia_source_set("skia_opts") {
     # assert(false, "Unsupported target CPU " + current_cpu)
   }
 
-  if (is_android && !is_debug) {
-    configs -= [ "//build/config/compiler:default_optimization" ]
-    configs += [ "//build/config/compiler:optimize_max" ]
-  }
+  # EmbedPDF(standalone-gn): upstream's Android release block here took
+  # default_optimization out of `configs`, which a template's invocation does
+  # not have ("Undefined identifier" in gn gen). The skia_source_set template
+  # already swaps it for optimize_max in every release build.
 
-  visibility = [
-    ":redaction_pathops",
-    ":skia",
-  ]
+  visibility = [ ":skia" ]
 }
 
 if (current_cpu == "x64") {

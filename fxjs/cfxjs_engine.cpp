@@ -209,7 +209,7 @@ class CFXJS_ObjDefinition {
 
   void DefineProperty(v8::Local<v8::String> prop_name,
                       v8::AccessorNameGetterCallback prop_getter,
-                      v8::AccessorNameSetterCallbackV2 prop_setter) {
+                      v8::AccessorNameSetterCallback prop_setter) {
     GetInstanceTemplate()->SetNativeDataProperty(prop_name, prop_getter,
                                                  prop_setter);
   }
@@ -224,7 +224,7 @@ class CFXJS_ObjDefinition {
 
   void DefineAllProperties(v8::NamedPropertyQueryCallback prop_query,
                            v8::NamedPropertyGetterCallback prop_getter,
-                           v8::NamedPropertySetterCallbackV2 prop_setter,
+                           v8::NamedPropertySetterCallback prop_setter,
                            v8::NamedPropertyDeleterCallback prop_deleter,
                            v8::NamedPropertyEnumeratorCallback prop_enumer) {
     GetInstanceTemplate()->SetHandler(v8::NamedPropertyHandlerConfiguration(
@@ -487,7 +487,7 @@ void CFXJS_Engine::DefineObjProperty(
     uint32_t obj_definition_id,
     const char* prop_name,
     v8::AccessorNameGetterCallback prop_getter,
-    v8::AccessorNameSetterCallbackV2 prop_setter) {
+    v8::AccessorNameSetterCallback prop_setter) {
   v8::Isolate::Scope isolate_scope(GetIsolate());
   v8::HandleScope handle_scope(GetIsolate());
   CFXJS_PerIsolateData* isolate_data = CFXJS_PerIsolateData::Get(GetIsolate());
@@ -500,7 +500,7 @@ void CFXJS_Engine::DefineObjAllProperties(
     uint32_t obj_definition_id,
     v8::NamedPropertyQueryCallback prop_query,
     v8::NamedPropertyGetterCallback prop_getter,
-    v8::NamedPropertySetterCallbackV2 prop_setter,
+    v8::NamedPropertySetterCallback prop_setter,
     v8::NamedPropertyDeleterCallback prop_deleter,
     v8::NamedPropertyEnumeratorCallback prop_enumer) {
   v8::Isolate::Scope isolate_scope(GetIsolate());
@@ -534,7 +534,7 @@ void CFXJS_Engine::DefineGlobalMethod(const char* method_name,
       ->Set(NewString(method_name), fun, v8::ReadOnly);
 }
 
-void CFXJS_Engine::DefineGlobalConst(const wchar_t* const_name,
+void CFXJS_Engine::DefineGlobalConst(const char* const_name,
                                      v8::FunctionCallback getter_callback) {
   v8::Isolate::Scope isolate_scope(GetIsolate());
   v8::HandleScope handle_scope(GetIsolate());
@@ -720,11 +720,11 @@ CFXJS_PerObjectData::Binding* CFXJS_Engine::GetBinding(
   return data ? data->GetBinding() : nullptr;
 }
 
-v8::Local<v8::Array> CFXJS_Engine::GetConstArray(const WideString& name) {
+v8::Local<v8::Array> CFXJS_Engine::GetConstArray(const ByteString& name) {
   return v8::Local<v8::Array>::New(GetIsolate(), const_arrays_[name]);
 }
 
-void CFXJS_Engine::SetConstArray(const WideString& name,
+void CFXJS_Engine::SetConstArray(const ByteString& name,
                                  v8::Local<v8::Array> array) {
   const_arrays_[name] = v8::Global<v8::Array>(GetIsolate(), array);
 }

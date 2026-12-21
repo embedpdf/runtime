@@ -29,6 +29,14 @@
 
 namespace {
 
+bool MatchesAt(pdfium::span<const wchar_t> haystack,
+               size_t offset,
+               WideStringView needle) {
+  return needle.IsEmpty() ? offset <= haystack.size()
+                          : WideStringView(haystack).Substr(
+                                offset, needle.GetLength()) == needle;
+}
+
 struct LocaleDateTimeSubcategoryWithHash {
   uint32_t uHash;  // Hashed as wide string.
   LocaleIface::DateTimeSubcategory eSubCategory;
@@ -214,16 +222,13 @@ bool GetNumericDotIndex(const WideString& wsNum,
                         const WideString& wsDotSymbol,
                         size_t* iDotIndex) {
   pdfium::span<const wchar_t> spNum = wsNum.span();
-  pdfium::span<const wchar_t> spDotSymbol = wsDotSymbol.span();
   size_t ccf = 0;
   while (ccf < spNum.size()) {
     if (spNum[ccf] == '\'') {
       GetLiteralText(spNum, &ccf);
       continue;
     }
-    if (ccf + spDotSymbol.size() <= spNum.size() &&
-        UNSAFE_TODO(wcsncmp(&spNum[ccf], spDotSymbol.data(),
-                            spDotSymbol.size())) == 0) {
+    if (MatchesAt(spNum, ccf, wsDotSymbol.AsStringView())) {
       *iDotIndex = ccf;
       return true;
     }
@@ -272,13 +277,10 @@ bool ParseLocaleDate(const WideString& wsDate,
   while (*cc < spDate.size() && ccf < spDatePattern.size()) {
     if (spDatePattern[ccf] == '\'') {
       WideString wsLiteral = GetLiteralText(spDatePattern, &ccf);
-      size_t iLiteralLen = wsLiteral.GetLength();
-      if (*cc + iLiteralLen > spDate.size() ||
-          UNSAFE_TODO(wcsncmp(spDate.data() + *cc, wsLiteral.c_str(),
-                              iLiteralLen)) != 0) {
+      if (!MatchesAt(spDate, *cc, wsLiteral.AsStringView())) {
         return false;
       }
-      *cc += iLiteralLen;
+      *cc += wsLiteral.GetLength();
       continue;
     }
     if (!pdfium::Contains(kDateSymbols, spDatePattern[ccf])) {
@@ -316,8 +318,7 @@ bool ParseLocaleDate(const WideString& wsDate,
         if (wsMonthName.IsEmpty()) {
           continue;
         }
-        if (UNSAFE_TODO(wcsncmp(wsMonthName.c_str(), spDate.data() + *cc,
-                                wsMonthName.GetLength())) == 0) {
+        if (MatchesAt(spDate, *cc, wsMonthName.AsStringView())) {
           *cc += wsMonthName.GetLength();
           month = i + 1;
           break;
@@ -330,8 +331,7 @@ bool ParseLocaleDate(const WideString& wsDate,
         if (wsDayName.IsEmpty()) {
           continue;
         }
-        if (UNSAFE_TODO(wcsncmp(wsDayName.c_str(), spDate.data() + *cc,
-                                wsDayName.GetLength())) == 0) {
+        if (MatchesAt(spDate, *cc, wsDayName.AsStringView())) {
           *cc += wsDayName.GetLength();
           break;
         }
@@ -398,13 +398,10 @@ bool ParseLocaleTime(const WideString& wsTime,
   while (*cc < spTime.size() && ccf < spTimePattern.size()) {
     if (spTimePattern[ccf] == '\'') {
       WideString wsLiteral = GetLiteralText(spTimePattern, &ccf);
-      size_t iLiteralLen = wsLiteral.GetLength();
-      if (*cc + iLiteralLen > spTime.size() ||
-          UNSAFE_TODO(wcsncmp(spTime.data() + *cc, wsLiteral.c_str(),
-                              iLiteralLen)) != 0) {
+      if (!MatchesAt(spTime, *cc, wsLiteral.AsStringView())) {
         return false;
       }
-      *cc += iLiteralLen;
+      *cc += wsLiteral.GetLength();
       continue;
     }
     if (!pdfium::Contains(kTimeSymbols, spTimePattern[ccf])) {
@@ -495,15 +492,12 @@ bool ParseLocaleTime(const WideString& wsTime,
         ResolveZone(tz_diff_minutes, pLocale, &hour, &minute);
       } else {
         // Search the timezone list. There are only 8 of them, so linear scan.
-        for (size_t i = 0; i < std::size(kFXLocaleTimeZoneData); ++i) {
-          const FX_LOCALETIMEZONEINFO& info = kFXLocaleTimeZoneData[i];
-          if (tz != info.name) {
-            continue;
+        for (const FX_LOCALETIMEZONEINFO& info : kFXLocaleTimeZoneData) {
+          if (tz == info.name) {
+            hour += info.iHour;
+            minute += info.iHour > 0 ? info.iMinute : -info.iMinute;
+            break;
           }
-
-          hour += info.iHour;
-          minute += info.iHour > 0 ? info.iMinute : -info.iMinute;
-          break;
         }
       }
     } else if (symbol.EqualsASCII("z")) {
@@ -1198,14 +1192,11 @@ bool CFGAS_StringFormatter::ParseText(const WideString& wsSrcText,
     switch (spTextFormat[iPattern]) {
       case '\'': {
         WideString wsLiteral = GetLiteralText(spTextFormat, &iPattern);
-        size_t iLiteralLen = wsLiteral.GetLength();
-        if (iText + iLiteralLen > spSrcText.size() ||
-            UNSAFE_TODO(wcsncmp(spSrcText.data() + iText, wsLiteral.c_str(),
-                                iLiteralLen)) != 0) {
+        if (!MatchesAt(spSrcText, iText, wsLiteral.AsStringView())) {
           *wsValue = wsSrcText;
           return false;
         }
-        iText += iLiteralLen;
+        iText += wsLiteral.GetLength();
         break;
       }
       case 'A':
@@ -1302,11 +1293,9 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
     switch (spNumFormat[ccf]) {
       case '\'': {
         WideString wsLiteral = GetLiteralTextReverse(spNumFormat, &ccf);
-        size_t iLiteralLen = wsLiteral.GetLength();
-        cc -= iLiteralLen - 1;
+        cc -= wsLiteral.GetLength() - 1;
         if (cc >= spSrcNum.size() ||
-            UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsLiteral.c_str(),
-                                iLiteralLen)) != 0) {
+            !MatchesAt(spSrcNum, cc, wsLiteral.AsStringView())) {
           return false;
         }
         cc--;
@@ -1342,8 +1331,7 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
         } else {
           cc -= iMinusLen - 1;
           if (cc >= spSrcNum.size() ||
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsMinus.c_str(),
-                                  iMinusLen)) != 0) {
+              !MatchesAt(spSrcNum, cc, wsMinus.AsStringView())) {
             return false;
           }
           cc--;
@@ -1374,8 +1362,7 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
             continue;
           }
           if (cc - iMinusLen + 1 <= spSrcNum.size() &&
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + (cc - iMinusLen + 1),
-                                  wsMinus.c_str(), iMinusLen)) == 0) {
+              MatchesAt(spSrcNum, cc - iMinusLen + 1, wsMinus.AsStringView())) {
             has_exp_sign = true;
             cc -= iMinusLen;
             continue;
@@ -1391,11 +1378,9 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
       }
       case '$': {
         WideString wsSymbol = pLocale->GetCurrencySymbol();
-        size_t iSymbolLen = wsSymbol.GetLength();
-        cc -= iSymbolLen - 1;
+        cc -= wsSymbol.GetLength() - 1;
         if (cc >= spSrcNum.size() ||
-            UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsSymbol.c_str(),
-                                iSymbolLen)) != 0) {
+            !MatchesAt(spSrcNum, cc, wsSymbol.AsStringView())) {
           return false;
         }
         cc--;
@@ -1438,11 +1423,9 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
         break;
       case '%': {
         WideString wsSymbol = pLocale->GetPercentSymbol();
-        size_t iSymbolLen = wsSymbol.GetLength();
-        cc -= iSymbolLen - 1;
+        cc -= wsSymbol.GetLength() - 1;
         if (cc >= spSrcNum.size() ||
-            UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsSymbol.c_str(),
-                                iSymbolLen)) != 0) {
+            !MatchesAt(spSrcNum, cc, wsSymbol.AsStringView())) {
           return false;
         }
         cc--;
@@ -1459,8 +1442,7 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
         if (cc < spSrcNum.size()) {
           cc -= iGroupLen - 1;
           if (cc < spSrcNum.size() &&
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsGroupSymbol.c_str(),
-                                  iGroupLen)) == 0) {
+              MatchesAt(spSrcNum, cc, wsGroupSymbol.AsStringView())) {
             cc--;
           } else {
             cc += iGroupLen - 1;
@@ -1509,13 +1491,10 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
       switch (spNumFormat[ccf]) {
         case '\'': {
           WideString wsLiteral = GetLiteralText(spNumFormat, &ccf);
-          size_t iLiteralLen = wsLiteral.GetLength();
-          if (cc + iLiteralLen > spSrcNum.size() ||
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsLiteral.c_str(),
-                                  iLiteralLen)) != 0) {
+          if (!MatchesAt(spSrcNum, cc, wsLiteral.AsStringView())) {
             return false;
           }
-          cc += iLiteralLen;
+          cc += wsLiteral.GetLength();
           continue;
         }
         case '9':
@@ -1543,9 +1522,7 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
               (spNumFormat[ccf] == 'S' && spSrcNum[cc] == ' ')) {
             cc++;
           } else {
-            if (cc + iMinusLen > spSrcNum.size() ||
-                UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsMinus.c_str(),
-                                    iMinusLen)) != 0) {
+            if (!MatchesAt(spSrcNum, cc, wsMinus.AsStringView())) {
               return false;
             }
             bNeg = true;
@@ -1584,13 +1561,10 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
         }
         case '$': {
           WideString wsSymbol = pLocale->GetCurrencySymbol();
-          size_t iSymbolLen = wsSymbol.GetLength();
-          if (cc + iSymbolLen > spSrcNum.size() ||
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsSymbol.c_str(),
-                                  iSymbolLen)) != 0) {
+          if (!MatchesAt(spSrcNum, cc, wsSymbol.AsStringView())) {
             return false;
           }
-          cc += iSymbolLen;
+          cc += wsSymbol.GetLength();
           break;
         }
         case 'c':
@@ -1629,11 +1603,8 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
           return false;
         case '%': {
           WideString wsSymbol = pLocale->GetPercentSymbol();
-          size_t iSymbolLen = wsSymbol.GetLength();
-          if (cc + iSymbolLen <= spSrcNum.size() &&
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsSymbol.c_str(),
-                                  iSymbolLen)) == 0) {
-            cc += iSymbolLen;
+          if (MatchesAt(spSrcNum, cc, wsSymbol.AsStringView())) {
+            cc += wsSymbol.GetLength();
           }
           bHavePercentSymbol = true;
         } break;
@@ -1648,9 +1619,7 @@ bool CFGAS_StringFormatter::ParseNum(LocaleMgrIface* pLocaleMgr,
           }
         } break;
         case ',': {
-          if (cc + iGroupLen <= spSrcNum.size() &&
-              UNSAFE_TODO(wcsncmp(spSrcNum.data() + cc, wsGroupSymbol.c_str(),
-                                  iGroupLen)) == 0) {
+          if (MatchesAt(spSrcNum, cc, wsGroupSymbol.AsStringView())) {
             cc += iGroupLen;
           }
           break;
@@ -1895,13 +1864,10 @@ bool CFGAS_StringFormatter::ParseZero(const WideString& wsSrcText) const {
   while (iPattern < spTextFormat.size() && iText < spSrcText.size()) {
     if (spTextFormat[iPattern] == '\'') {
       WideString wsLiteral = GetLiteralText(spTextFormat, &iPattern);
-      size_t iLiteralLen = wsLiteral.GetLength();
-      if (iText + iLiteralLen > spSrcText.size() ||
-          UNSAFE_TODO(wcsncmp(spSrcText.data() + iText, wsLiteral.c_str(),
-                              iLiteralLen))) {
+      if (!MatchesAt(spSrcText, iText, wsLiteral.AsStringView())) {
         return false;
       }
-      iText += iLiteralLen;
+      iText += wsLiteral.GetLength();
       continue;
     }
     if (spTextFormat[iPattern] != spSrcText[iText]) {
@@ -1923,13 +1889,10 @@ bool CFGAS_StringFormatter::ParseNull(const WideString& wsSrcText) const {
   while (iPattern < spTextFormat.size() && iText < spSrcText.size()) {
     if (spTextFormat[iPattern] == '\'') {
       WideString wsLiteral = GetLiteralText(spTextFormat, &iPattern);
-      size_t iLiteralLen = wsLiteral.GetLength();
-      if (iText + iLiteralLen > spSrcText.size() ||
-          UNSAFE_TODO(wcsncmp(spSrcText.data() + iText, wsLiteral.c_str(),
-                              iLiteralLen))) {
+      if (!MatchesAt(spSrcText, iText, wsLiteral.AsStringView())) {
         return false;
       }
-      iText += iLiteralLen;
+      iText += wsLiteral.GetLength();
       continue;
     }
     if (spTextFormat[iPattern] != spSrcText[iText]) {

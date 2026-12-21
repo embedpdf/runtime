@@ -662,6 +662,15 @@ bool CPDF_DIB::CreateDCTDecoder(pdfium::span<const uint8_t> src_span,
 
 RetainPtr<CFX_DIBitmap> CPDF_DIB::LoadJpxBitmap(
     uint8_t resolution_levels_to_skip) {
+  if (image_mask_) {
+    CHECK(!color_space_);
+    CHECK_EQ(1u, bpc_);
+    CHECK_EQ(1u, components_);
+
+    // Keep full resolution for 1-bit masks.
+    resolution_levels_to_skip = 0;
+  }
+
   std::unique_ptr<CJPX_Decoder> decoder =
       CJPX_Decoder::Create(stream_acc_->GetSpan(),
                            ColorSpaceOptionFromColorSpace(color_space_.Get()),
@@ -681,6 +690,25 @@ RetainPtr<CFX_DIBitmap> CPDF_DIB::LoadJpxBitmap(
   if (static_cast<int>(image_info.width) < GetWidth() ||
       static_cast<int>(image_info.height) < GetHeight()) {
     return nullptr;
+  }
+
+  if (image_mask_) {
+    // ISO 32000-1:2008 section 7.4.9: JPX masks must be 1-channel, 1-bit.
+    if (!decoder->CanDecode1bpp()) {
+      return nullptr;
+    }
+
+    auto result_bitmap = pdfium::MakeRetain<CFX_DIBitmap>();
+    if (!result_bitmap->Create(image_info.width, image_info.height,
+                               FXDIB_Format::k1bppMask)) {
+      return nullptr;
+    }
+
+    if (!decoder->Decode1bpp(result_bitmap->GetWritableBuffer(),
+                             result_bitmap->GetPitch())) {
+      return nullptr;
+    }
+    return result_bitmap;
   }
 
   auto maybe_conversion =
@@ -703,6 +731,13 @@ RetainPtr<CFX_DIBitmap> CPDF_DIB::LoadJpxBitmap(
   } else {
     // LoadColorInfo() already set `components_`.
     DCHECK_NE(0u, components_);
+  }
+
+  // The color space can ask for more components than the JPX image has, e.g.
+  // a DeviceN color space with 4 colorants for a 2-component image. Decode()
+  // cannot provide them.
+  if (components_ > image_info.channels) {
+    return nullptr;
   }
 
   image_info.width = conversion.width();
@@ -1115,8 +1150,9 @@ bool CPDF_DIB::TranslateScanline24bppDefaultDecode(
     }
 
     if (ComponentCountMatchesColorSpace()) {
-      color_space_->TranslateImageLine(dest_scan, src_scan, GetWidth(),
-                                       GetWidth(), GetHeight(), TransMask());
+      color_space_->TranslateImageLine(dest_scan, src_scan,
+                                       pdfium::checked_cast<size_t>(GetWidth()),
+                                       TransMask());
     }
     return true;
   }
@@ -1133,7 +1169,7 @@ bool CPDF_DIB::TranslateScanline24bppDefaultDecode(
       // The whole translation is the per-pixel RGB-to-BGR byte swap;
       // ReverseRGB() is that swap, in a form the compiler vectorizes
       // (the destination scanline buffer never overlaps the source).
-      fxcodec::ReverseRGB(dest_scan, src_scan, GetWidth());
+      fxcodec::ReverseRGB(dest_scan, src_scan, width);
       break;
     case 16: {
       // Keep each component's high byte, in BGR order.

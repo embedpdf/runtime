@@ -8,13 +8,13 @@
 
 #include <algorithm>
 #include <array>
-#include <iterator>
 #include <limits>
 
 #include "core/fxcodec/jbig2/jbig2_bit_stream.h"
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/fx_safe_types.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 
 namespace {
 
@@ -114,9 +114,7 @@ constexpr std::array<const HuffmanTable, 16> kHuffmanTables = {{
     {false, kTableLine15},
 }};
 
-static_assert(CJBig2_HuffmanTable::kNumHuffmanTables ==
-                  std::size(kHuffmanTables),
-              "kNumHuffmanTables must be equal to the size of kHuffmanTables");
+static_assert(CJBig2_HuffmanTable::kNumHuffmanTables == kHuffmanTables.size());
 
 }  // namespace
 
@@ -165,7 +163,7 @@ std::optional<uint32_t> CJBig2_HuffmanTable::FindLine(unsigned codelen,
 
 bool CJBig2_HuffmanTable::ParseFromTable(const HuffmanTable& table) {
   HTOOB = table.HTOOB;
-  NTEMP = static_cast<uint32_t>(table.lines.size());
+  NTEMP = pdfium::checked_cast<uint32_t>(table.lines.size());
   pdfium::span<const JBig2TableLine> lines = table.lines;
   CODES.resize(lines.size());
   RANGELEN.resize(lines.size());
@@ -258,7 +256,7 @@ bool CJBig2_HuffmanTable::AssignCodesAndBuildIndex() {
   for (const auto& code : CODES) {
     max_codelen_ = std::max(code.codelen, max_codelen_);
   }
-  const size_t table_size = static_cast<size_t>(max_codelen_) + 1;
+  const size_t table_size = pdfium::strict_cast<size_t>(max_codelen_) + 1;
   code_counts_.assign(table_size, 0);
   for (const auto& code : CODES) {
     ++code_counts_[code.codelen];

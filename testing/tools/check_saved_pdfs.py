@@ -151,6 +151,12 @@ def inspect_pdf(path, original_size=0, password=""):
             require(actual == expected, f"Object header disagrees with xref: {identity}")
             check_references(words, xref)
 
+        # "%%EOF12 0 obj" puts the update's first object header in a comment
+        # line: a reader that walks the file loses it.
+        if 0 < original_size < len(data):
+            require(data[original_size - 1] in b"\r\n" or data[original_size] in b"\r\n",
+                    "Update does not start on a line of its own")
+
         starts = list(re.finditer(rb"startxref\s+([0-9]+)\s+%%EOF", data))
         require(starts, "Missing final startxref")
         start = int(starts[-1][1])

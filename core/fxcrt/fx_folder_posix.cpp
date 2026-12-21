@@ -58,6 +58,14 @@ bool FX_PosixFolder::GetNextFile(ByteString* filename, bool* bFolder) {
   }
 
   ByteString fullpath({path_.AsStringView(), '/', de->d_name});
+  // EmbedPDF(required-reason-apis): no stat(), one of Apple's required-reason
+  // APIs. access() fails where stat() does, so an entry the scan can't reach,
+  // such as a dangling link, still ends it. The entry's type tells a folder
+  // from a file. A link, or an entry the file system gives no type for, is a
+  // folder when its path resolves with a slash after it. Emscripten's file
+  // system resolves a file's path with a slash after it too, so WebAssembly
+  // keeps stat().
+#if BUILDFLAG(IS_ASMJS)
   struct stat deStat;
   if (stat(fullpath.c_str(), &deStat) < 0) {
     return false;
@@ -65,5 +73,17 @@ bool FX_PosixFolder::GetNextFile(ByteString* filename, bool* bFolder) {
 
   *filename = de->d_name;
   *bFolder = S_ISDIR(deStat.st_mode);
+#else
+  if (access(fullpath.c_str(), F_OK) < 0) {
+    return false;
+  }
+
+  *filename = de->d_name;
+  if (de->d_type == DT_LNK || de->d_type == DT_UNKNOWN) {
+    *bFolder = access((fullpath + "/").c_str(), F_OK) == 0;
+  } else {
+    *bFolder = de->d_type == DT_DIR;
+  }
+#endif
   return true;
 }

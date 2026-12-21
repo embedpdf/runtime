@@ -30,6 +30,7 @@
 #include "core/fxcrt/fx_memory.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/fx_unicode.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/span_util.h"
 #include "core/fxcrt/stl_util.h"
@@ -178,9 +179,9 @@ wchar_t EmbeddedUnicodeFromCharcode(const fxcmap::CMap* pEmbedMap,
 
 uint32_t EmbeddedCharcodeFromUnicode(const fxcmap::CMap* pEmbedMap,
                                      CIDSet charset,
-                                     wchar_t unicode) {
+                                     uint32_t unicode) {
   if (!IsValidEmbeddedCharcodeFromUnicodeCharset(charset)) {
-    return 0;
+    return CPDF_Font::kInvalidCharCode;
   }
 
   pdfium::span<const uint16_t> map =
@@ -193,7 +194,7 @@ uint32_t EmbeddedCharcodeFromUnicode(const fxcmap::CMap* pEmbedMap,
       }
     }
   }
-  return 0;
+  return CPDF_Font::kInvalidCharCode;
 }
 
 #endif  // !BUILDFLAG(IS_WIN)
@@ -286,8 +287,8 @@ void LoadMetricsArray(RetainPtr<const CPDF_Array> pArray,
 CPDF_CIDFont::CPDF_CIDFont(CPDF_Document* document,
                            RetainPtr<CPDF_Dictionary> font_dict)
     : CPDF_Font(document, std::move(font_dict)) {
-  for (size_t i = 0; i < std::size(char_bbox_); ++i) {
-    char_bbox_[i] = FX_RECT(-1, -1, -1, -1);
+  for (FX_RECT& bbox : char_bbox_) {
+    bbox = FX_RECT(-1, -1, -1, -1);
   }
 }
 
@@ -299,7 +300,7 @@ CPDF_CIDFont* CPDF_CIDFont::AsCIDFont() {
 
 uint16_t CPDF_CIDFont::CIDFromCharCode(uint32_t charcode) const {
   return cmap_ ? cmap_->CIDFromCharCode(charcode)
-               : static_cast<uint16_t>(charcode);
+               : pdfium::truncated_cast<uint16_t>(charcode);
 }
 
 bool CPDF_CIDFont::IsVertWriting() const {
@@ -324,7 +325,8 @@ wchar_t CPDF_CIDFont::GetUnicodeFromCharCode(uint32_t charcode) const {
       if (!cid2unicode_map_ || !cid2unicode_map_->IsLoaded()) {
         return 0;
       }
-      return cid2unicode_map_->UnicodeFromCID(static_cast<uint16_t>(charcode));
+      return cid2unicode_map_->UnicodeFromCID(
+          pdfium::truncated_cast<uint16_t>(charcode));
     default:
       break;
   }
@@ -334,7 +336,7 @@ wchar_t CPDF_CIDFont::GetUnicodeFromCharCode(uint32_t charcode) const {
 
 #if BUILDFLAG(IS_WIN)
   uint8_t sequence[2] = {};
-  const int charsize = charcode < 256 ? 1 : 2;
+  const size_t charsize = charcode < 256 ? 1 : 2;
   if (charsize == 1) {
     sequence[0] = charcode;
   } else {
@@ -344,8 +346,7 @@ wchar_t CPDF_CIDFont::GetUnicodeFromCharCode(uint32_t charcode) const {
   wchar_t unicode;
   size_t ret = FX_MultiByteToWideChar(
       kCharsetCodePages[static_cast<size_t>(cmap_->GetCoding())],
-      ByteStringView(
-          pdfium::span(sequence).first(static_cast<size_t>(charsize))),
+      ByteStringView(pdfium::span(sequence).first(charsize)),
       pdfium::span_from_ref(unicode));
   return ret == 1 ? unicode : 0;
 #else
@@ -357,26 +358,26 @@ wchar_t CPDF_CIDFont::GetUnicodeFromCharCode(uint32_t charcode) const {
 #endif
 }
 
-uint32_t CPDF_CIDFont::CharCodeFromUnicode(wchar_t unicode) const {
+uint32_t CPDF_CIDFont::CharCodeFromUnicode(uint32_t unicode) const {
   uint32_t charcode = CPDF_Font::CharCodeFromUnicode(unicode);
-  if (charcode) {
+  if (charcode != kInvalidCharCode) {
     return charcode;
   }
 
   switch (cmap_->GetCoding()) {
     case CIDCoding::kUNKNOWN:
-      return 0;
+      return kInvalidCharCode;
     case CIDCoding::kUCS2:
     case CIDCoding::kUTF16:
-      return unicode;
+      return unicode <= 0xffff ? unicode : kInvalidCharCode;
     case CIDCoding::kCID: {
       if (!cid2unicode_map_ || !cid2unicode_map_->IsLoaded()) {
-        return 0;
+        return kInvalidCharCode;
       }
       uint32_t cid = 0;
       while (cid < 65536) {
-        wchar_t this_unicode =
-            cid2unicode_map_->UnicodeFromCID(static_cast<uint16_t>(cid));
+        uint32_t this_unicode = cid2unicode_map_->UnicodeFromCID(
+            pdfium::truncated_cast<uint16_t>(cid));
         if (this_unicode == unicode) {
           return cid;
         }
@@ -389,17 +390,21 @@ uint32_t CPDF_CIDFont::CharCodeFromUnicode(wchar_t unicode) const {
   }
 
   if (unicode < 0x80) {
-    return static_cast<uint32_t>(unicode);
+    return unicode;
   }
   if (cmap_->GetCoding() == CIDCoding::kCID) {
-    return 0;
+    return kInvalidCharCode;
   }
 #if BUILDFLAG(IS_WIN)
-  uint8_t buffer[32];
+  auto maybe_bmp = pdfium::try_cast<uint16_t>(unicode);
+  if (!maybe_bmp.has_value()) {
+    return kInvalidCharCode;
+  }
+  const wchar_t wc = pdfium::strict_cast<wchar_t>(maybe_bmp.value());
+  std::array<uint8_t, 4> buffer;
   size_t ret = FX_WideCharToMultiByte(
-      kCharsetCodePages[static_cast<size_t>(cmap_->GetCoding())],
-      WideStringView(unicode),
-      pdfium::as_writable_chars(pdfium::span(buffer).first(4u)));
+      kCharsetCodePages[fxcrt::to_underlying(cmap_->GetCoding())],
+      WideStringView(wc), pdfium::as_writable_chars(pdfium::span(buffer)));
   if (ret == 1) {
     return buffer[0];
   }
@@ -412,7 +417,7 @@ uint32_t CPDF_CIDFont::CharCodeFromUnicode(wchar_t unicode) const {
                                        cmap_->GetCharset(), unicode);
   }
 #endif
-  return 0;
+  return kInvalidCharCode;
 }
 
 bool CPDF_CIDFont::Load() {
@@ -545,7 +550,7 @@ FX_RECT CPDF_CIDFont::GetCharBBox(uint32_t charcode) {
     return char_bbox_[charcode];
   }
   bool bVert = false;
-  int glyph_index = GlyphFromCharCode(charcode, &bVert);
+  uint32_t glyph_index = GlyphFromCharCode(charcode, &bVert);
   FX_RECT rect;
   std::optional<FX_RECT> maybe_rect = font_.GetCharBBox(charcode, glyph_index);
   if (maybe_rect.has_value()) {
@@ -616,12 +621,12 @@ CFX_Point16 CPDF_CIDFont::GetVertOrigin(uint16_t cid) const {
   return {static_cast<int16_t>(width / 2), default_vy_};
 }
 
-int CPDF_CIDFont::GetGlyphIndex(uint32_t unicode, bool* pVertGlyph) {
+uint32_t CPDF_CIDFont::GetGlyphIndex(uint32_t unicode, bool* pVertGlyph) {
   if (pVertGlyph) {
     *pVertGlyph = false;
   }
 
-  int index = font_.GetCharIndex(unicode);
+  uint32_t index = font_.GetCharIndex(unicode);
   if (unicode == pdfium::unicode::kBoxDrawingsLightVerical) {
     return index;
   }
@@ -641,7 +646,7 @@ int CPDF_CIDFont::GetGlyphIndex(uint32_t unicode, bool* pVertGlyph) {
   return GetVerticalGlyph(index, pVertGlyph);
 }
 
-int CPDF_CIDFont::GetVerticalGlyph(int index, bool* pVertGlyph) {
+uint32_t CPDF_CIDFont::GetVerticalGlyph(uint32_t index, bool* pVertGlyph) {
   uint32_t vindex = ttg_subtable_->GetVerticalGlyph(index);
   if (!vindex) {
     return index;
@@ -656,7 +661,7 @@ int CPDF_CIDFont::GetVerticalGlyph(int index, bool* pVertGlyph) {
 
 // EmbedPDF(fonts): CID → GID through the charset of an sfnt-wrapped CID-keyed
 // CFF program, the form registered OpenType/CFF fonts are embedded in.
-int CPDF_CIDFont::GlyphIndexFromCffCid(uint16_t cid) {
+uint32_t CPDF_CIDFont::GlyphIndexFromCffCid(uint16_t cid) {
   if (!cff_cid_to_gid_.has_value()) {
     cff_cid_to_gid_.emplace();
     RetainPtr<CFX_Face> face = font_.GetFace();
@@ -671,10 +676,11 @@ int CPDF_CIDFont::GlyphIndexFromCffCid(uint16_t cid) {
     }
   }
   auto it = cff_cid_to_gid_->find(cid);
-  return it != cff_cid_to_gid_->end() ? static_cast<int>(it->second) : -1;
+  return it != cff_cid_to_gid_->end() ? it->second
+                                      : CFX_Face::kInvalidGlyphIndex;
 }
 
-int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
+uint32_t CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
   if (pVertGlyph) {
     *pVertGlyph = false;
   }
@@ -713,7 +719,7 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
     }
     if (unicode == 0) {
       if (!adobe_courier_std_) {
-        return charcode ? static_cast<int>(charcode) : -1;
+        return charcode ? charcode : CFX_Face::kInvalidGlyphIndex;
       }
 
       charcode += 31;
@@ -730,13 +736,13 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
       const char* name =
           GetAdobeCharName(base_encoding, std::vector<ByteString>(), charcode);
       if (!name) {
-        return charcode ? static_cast<int>(charcode) : -1;
+        return charcode ? charcode : CFX_Face::kInvalidGlyphIndex;
       }
 
-      int index = 0;
+      uint32_t index = 0;
       uint16_t name_unicode = UnicodeFromAdobeName(name);
       if (!name_unicode) {
-        return charcode ? static_cast<int>(charcode) : -1;
+        return charcode ? charcode : CFX_Face::kInvalidGlyphIndex;
       }
 
       if (base_encoding == FontEncoding::kStandard) {
@@ -752,8 +758,8 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
         index =
             maccode ? font_.GetCharIndex(maccode) : font_.GetNameIndex(name);
       }
-      if (index == 0 || index == 0xffff) {
-        return charcode ? static_cast<int>(charcode) : -1;
+      if (index == 0) {
+        return charcode ? charcode : CFX_Face::kInvalidGlyphIndex;
       }
       return index;
     }
@@ -791,15 +797,15 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
       }
     }
     if (num_charmaps) {
-      int index = GetGlyphIndex(unicode, pVertGlyph);
-      return index != 0 ? index : -1;
+      uint32_t index = GetGlyphIndex(unicode, pVertGlyph);
+      return index != 0 ? index : CFX_Face::kInvalidGlyphIndex;
     }
     return unicode;
   }
 
   RetainPtr<CFX_Face> face = font_.GetFace();
   if (!face) {
-    return -1;
+    return CFX_Face::kInvalidGlyphIndex;
   }
 
   uint16_t cid = CIDFromCharCode(charcode);
@@ -831,7 +837,7 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
     if (charmap.value() == fxge::FontEncoding::kUnicode) {
       WideString unicode_str = UnicodeFromCharCode(charcode);
       if (unicode_str.IsEmpty()) {
-        return -1;
+        return CFX_Face::kInvalidGlyphIndex;
       }
       charcode = unicode_str.Front();
     }
@@ -839,7 +845,7 @@ int CPDF_CIDFont::GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) {
   }
   uint32_t byte_pos = cid * 2;
   if (byte_pos + 2 > stream_acc_->GetSize()) {
-    return -1;
+    return CFX_Face::kInvalidGlyphIndex;
   }
 
   pdfium::span<const uint8_t> span = stream_acc_->GetSpan().subspan(byte_pos);

@@ -36,6 +36,7 @@
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/fx_string.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/scoped_set_insertion.h"
 #include "core/fxcrt/span.h"
 
@@ -113,27 +114,25 @@ std::vector<CrossRefStreamIndexEntry> GetCrossRefStreamIndices(
   std::vector<CrossRefStreamIndexEntry> indices;
   if (array) {
     for (size_t i = 0; i < array->size() / 2; i++) {
-      RetainPtr<const CPDF_Number> pStartNumObj = array->GetNumberAt(i * 2);
-      if (!pStartNumObj) {
+      RetainPtr<const CPDF_Number> start_num_obj = array->GetNumberAt(i * 2);
+      if (!start_num_obj) {
         continue;
       }
-
-      RetainPtr<const CPDF_Number> pCountObj = array->GetNumberAt(i * 2 + 1);
-      if (!pCountObj) {
+      auto start_num = pdfium::try_cast<uint32_t>(start_num_obj->GetInteger());
+      if (!start_num.has_value()) {
         continue;
       }
-
-      int nStartNum = pStartNumObj->GetInteger();
-      int nCount = pCountObj->GetInteger();
-      if (nStartNum < 0 || nCount <= 0) {
+      RetainPtr<const CPDF_Number> count_obj = array->GetNumberAt(i * 2 + 1);
+      if (!count_obj) {
         continue;
       }
-
-      indices.push_back(
-          {static_cast<uint32_t>(nStartNum), static_cast<uint32_t>(nCount)});
+      auto count = pdfium::try_cast<uint32_t>(count_obj->GetInteger());
+      if (!count.has_value() || count.value() == 0) {
+        continue;
+      }
+      indices.push_back({start_num.value(), count.value()});
     }
   }
-
   if (indices.empty()) {
     indices.push_back({0, size});
   }
@@ -159,6 +158,63 @@ class ObjectsHolderStub final : public CPDF_Parser::ParsedObjectsHolder {
   ~ObjectsHolderStub() override = default;
   bool TryInit() override { return true; }
 };
+
+// EmbedPDF(signatures): "%%EOF12 0 obj". A writer appended an update right
+// after a file that ended at its "%%EOF" (upstream's creator does, and ours
+// did). The marker still closes its revision, and the update's first object
+// starts right after it. Read word by word, the line is a comment: the walk
+// would lose that object and stop, and the file would have no revisions.
+//
+// Asked where the walk stands right after the offset of a "startxref" it
+// read, this returns where such a marker ends: the marker comes next, after
+// whitespace only, and an object's header follows it on its line. Only the
+// walk knows that "startxref" was a keyword and not text in a comment, so a
+// comment that starts like the marker ("%%EOF2026 draft", or "% startxref 1"
+// and then "%%EOF12 0 obj") stays a comment.
+std::optional<FX_FILESIZE> MarkerRunIntoObjectEnd(CPDF_SyntaxParser& syntax) {
+  FX_FILESIZE pos = syntax.GetPos();
+  uint8_t ch = 0;
+  auto skip = [&](auto matches) {
+    const FX_FILESIZE start = pos;
+    while (syntax.GetCharAt(pos, ch) && matches(ch)) {
+      ++pos;
+    }
+    return pos > start;
+  };
+  auto skip_keyword = [&](ByteStringView keyword) {
+    for (size_t i = 0; i < keyword.GetLength(); ++i) {
+      if (!syntax.GetCharAt(pos, ch) || ch != keyword[i]) {
+        return false;
+      }
+      ++pos;
+    }
+    return true;
+  };
+  auto is_percent = [](uint8_t c) { return c == '%'; };
+  auto is_digit = [](uint8_t c) {
+    return FXSYS_IsDecimalDigit(static_cast<char>(c));
+  };
+  auto is_blank = [](uint8_t c) {
+    return PDFCharIsWhitespace(c) && !PDFCharIsLineEnding(c);
+  };
+
+  skip(PDFCharIsWhitespace);
+  // The marker as CPDF_SyntaxParser::RecordingToNextWord() reads it: one or
+  // more '%', then "EOF".
+  if (!skip(is_percent) || !skip_keyword("EOF")) {
+    return std::nullopt;
+  }
+  const FX_FILESIZE marker_end = pos;
+  if (!skip(is_digit) || !skip(is_blank) || !skip(is_digit) ||
+      !skip(is_blank) || !skip_keyword("obj")) {
+    return std::nullopt;
+  }
+  if (syntax.GetCharAt(pos, ch) && !PDFCharIsWhitespace(ch) &&
+      !PDFCharIsDelimiter(ch)) {
+    return std::nullopt;
+  }
+  return marker_end;
+}
 
 }  // namespace
 
@@ -218,19 +274,14 @@ bool CPDF_Parser::ParseFileVersion() {
   if (!syntax_->GetCharAt(5, ch)) {
     return false;
   }
-
-  wchar_t wch = static_cast<wchar_t>(ch);
-  if (FXSYS_IsDecimalDigit(wch)) {
-    file_version_ = FXSYS_DecimalCharToInt(wch) * 10;
+  if (FXSYS_IsDecimalDigit(pdfium::sign_cast<char>(ch))) {
+    file_version_ = FXSYS_DecimalCharToInt(pdfium::sign_cast<char>(ch)) * 10;
   }
-
   if (!syntax_->GetCharAt(7, ch)) {
     return false;
   }
-
-  wch = static_cast<wchar_t>(ch);
-  if (FXSYS_IsDecimalDigit(wch)) {
-    file_version_ += FXSYS_DecimalCharToInt(wch);
+  if (FXSYS_IsDecimalDigit(pdfium::sign_cast<char>(ch))) {
+    file_version_ += FXSYS_DecimalCharToInt(pdfium::sign_cast<char>(ch));
   }
   return true;
 }
@@ -253,6 +304,9 @@ CPDF_Parser::Error CPDF_Parser::StartParseInternal() {
   xref_stream_ = false;
 
   last_xref_offset_ = ParseStartXRef();
+  // EmbedPDF(bug-fix): noted here, where reading "startxref" has left the end
+  // of the file in the read buffer.
+  EndsInLineEnding();
   if (last_xref_offset_ >= kPDFHeaderSize) {
     if (!LoadAllCrossRefTablesAndStreams(last_xref_offset_)) {
       if (!RebuildCrossRef()) {
@@ -1271,6 +1325,21 @@ const std::vector<unsigned int>& CPDF_Parser::GetCachedTrailerEnds() {
   return cached_trailer_ends_.value();
 }
 
+// EmbedPDF(bug-fix): a file whose last byte can't be read (a linearized file
+// that is still being fetched) counts as not ending in one, and is asked
+// again the next time.
+bool CPDF_Parser::EndsInLineEnding() {
+  if (!ends_in_line_ending_.has_value()) {
+    const FX_FILESIZE size = syntax_->GetDocumentSize();
+    uint8_t last = 0;
+    if (size <= 0 || !syntax_->GetCharAt(size - 1, last)) {
+      return false;
+    }
+    ends_in_line_ending_ = PDFCharIsLineEnding(last);
+  }
+  return ends_in_line_ending_.value();
+}
+
 FX_FILESIZE CPDF_Parser::GetFileHeaderOffset() const {
   RetainPtr<IFX_SeekableReadStream> file = GetFileAccess();
   if (!file || !syntax_) {
@@ -1467,6 +1536,20 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
   std::vector<unsigned int> trailer_ends;
   syntax_->SetTrailerEnds(&trailer_ends);
 
+  // EmbedPDF(signatures): reads the offset after a "startxref" the walk read,
+  // and a marker run into the next update's first object after it. See
+  // MarkerRunIntoObjectEnd().
+  auto read_startxref_offset = [&] {
+    const CPDF_SyntaxParser::WordResult offset = syntax_->GetNextWord();
+    if (!offset.is_number || offset.word.IsEmpty()) {
+      return;
+    }
+    if (std::optional<FX_FILESIZE> end = MarkerRunIntoObjectEnd(*syntax_)) {
+      trailer_ends.push_back(static_cast<unsigned int>(*end));
+      syntax_->SetPos(*end);
+    }
+  };
+
   // Traverse the document.
   syntax_->SetPos(0);
   while (true) {
@@ -1492,7 +1575,8 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
     } else if (word_result.word == "trailer") {
       syntax_->GetObjectBody(nullptr);
     } else if (word_result.word == "startxref") {
-      syntax_->GetNextWord();
+      // EmbedPDF(signatures): see read_startxref_offset.
+      read_startxref_offset();
     } else if (word_result.word == "xref") {
       while (true) {
         word_result = syntax_->GetNextWord();
@@ -1500,7 +1584,8 @@ std::vector<unsigned int> CPDF_Parser::GetTrailerEnds() {
           break;
         }
       }
-      syntax_->GetNextWord();
+      // EmbedPDF(signatures): see read_startxref_offset.
+      read_startxref_offset();
     } else {
       break;
     }

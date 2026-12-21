@@ -2,6 +2,8 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 
+import("//build/config/rust.gni")
+
 # This file contains PDFium-related build overrides.
 
 # Build PDFium either using a bundled FreeType library, or using the FreeType
@@ -24,6 +26,12 @@ pdf_enable_v8_override = true
 # Build PDFium either with or without XFA Forms support.
 # Default: Without XFA support.
 pdf_enable_xfa_override = false
+
+# Build PDFium to use AGG (to be deprecated) for all PDFium graphics.
+# If enabled, coexists in build with Skia graphics and the default
+# renderer is selectable at runtime.
+# The default is to use AGG when `pdf_use_skia_override` is false.
+pdf_use_agg_override = true
 
 # Build PDFium with PartitionAlloc support, directing `fxcrt` to use
 # it as its memory allocator in lieu of `malloc()`.
@@ -49,8 +57,3 @@ pdf_enable_rust_bmp_override = false
 
 # Build PDFium with Skia/Rust-based JPEG decoder.
 pdf_enable_rust_jpeg_override = false
-
-# Build PDFium with Rust-based PNG decoder and encoder.
-# If enabled, it ensures that PDFium doesn't depend on `libpng`.
-# Note that `pdf_enable_rust_png` requires Skia and Rust support.
-pdf_enable_rust_png_override = false

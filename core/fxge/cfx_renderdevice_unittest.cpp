@@ -4,20 +4,25 @@
 
 #include "build/build_config.h"
 
+#include <limits>
 #include <memory>
 #include <utility>
 
 #include "core/fxcrt/fx_coordinates.h"
 #include "core/fxcrt/fx_coordinates_test_support.h"
 #include "core/fxcrt/retain_ptr.h"
+#include "core/fxcrt/span.h"
 #include "core/fxge/cfx_fillrenderoptions.h"
+#include "core/fxge/cfx_font.h"
 #include "core/fxge/cfx_graphstatedata.h"
 #include "core/fxge/cfx_path.h"
 #include "core/fxge/cfx_renderdevice.h"
+#include "core/fxge/cfx_textrenderoptions.h"
 #include "core/fxge/dib/cfx_dibitmap.h"
 #include "core/fxge/dib/fx_dib.h"
 #include "core/fxge/display_list_device_driver.h"
 #include "core/fxge/renderdevicedriver_iface.h"
+#include "core/fxge/text_char_pos.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -121,8 +126,43 @@ TEST(CFXRenderDeviceTest, DrawPathSimpleLineLargeCoordinates) {
 
   const CFX_FillRenderOptions fill_options(
       CFX_FillRenderOptions::FillType::kWinding);
-  EXPECT_TRUE(device->DrawPath(path, nullptr, nullptr, 0xFF000000, 0,
-                               fill_options));
+  EXPECT_TRUE(
+      device->DrawPath(path, nullptr, nullptr, 0xFF000000, 0, fill_options));
+}
+
+TEST(CFXRenderDeviceTest, DrawPathStrokeOverflowingCoords) {
+  std::unique_ptr<CFX_RenderDevice> device = CreateDeviceForBitmap(16, 16);
+  ASSERT_TRUE(device);
+
+  CFX_Path path;
+  path.AppendLine(CFX_PointF(2.0f, 8.0f), CFX_PointF(14.0f, 8.0f));
+
+  const CFX_Matrix identity(1.0f, 0.0f, 0.0f, 1.0f, 0.0f, 0.0f);
+  const CFX_FillRenderOptions fill_options;
+
+  CFX_GraphStateData large_width_state;
+  large_width_state.set_line_width(5e7f);
+  EXPECT_TRUE(device->DrawPath(path, &identity, &large_width_state, 0,
+                               0xFF000000, fill_options));
+  large_width_state.set_dash_array({4.0f, 2.0f});
+  EXPECT_TRUE(device->DrawPath(path, &identity, &large_width_state, 0,
+                               0xFF000000, fill_options));
+
+  const CFX_GraphStateData default_state;
+  const CFX_Matrix anisotropic_matrix(1e-4f, 0.0f, 0.0f, 1e6f, 0.0f, 0.0f);
+  EXPECT_TRUE(device->DrawPath(path, &anisotropic_matrix, &default_state, 0,
+                               0xFF000000, fill_options));
+
+  CFX_Path nan_path;
+  nan_path.AppendPoint(CFX_PointF(std::numeric_limits<float>::quiet_NaN(), 0),
+                       CFX_Path::Point::Type::kMove);
+  nan_path.AppendPoint(CFX_PointF(10.0f, 0.0f), CFX_Path::Point::Type::kLine);
+  nan_path.AppendPoint(CFX_PointF(10.0f, 10.0f), CFX_Path::Point::Type::kLine);
+  EXPECT_TRUE(device->DrawPath(nan_path, &identity, &default_state, 0xFF000000,
+                               0xFF000000,
+                               CFX_FillRenderOptions::WindingOptions()));
+
+  EXPECT_TRUE(device->SetClip_PathStroke(path, &identity, &large_width_state));
 }
 
 TEST(CFXRenderDeviceTest, GetClipBoxEmpty) {
@@ -289,3 +329,20 @@ TEST(CFXRenderDeviceTest, WindowsEmfPostScriptClipRgn) {
   EXPECT_EQ(FX_RECT(0, 2 * vert_res, 2 * horz_res, 0), device->GetClipBox());
 }
 #endif  // BUILDFLAG(IS_WIN)
+
+// Regression test for the float-cast-overflow in
+// CFX_RenderDevice::DrawNormalText() with LCD anti-aliasing.
+TEST(CFXRenderDeviceTest, DrawNormalTextHugeOrigin) {
+  std::unique_ptr<CFX_RenderDevice> device = CreateDeviceForBitmap(16, 16);
+  ASSERT_TRUE(device);
+
+  CFX_Font font;
+  TextCharPos char_pos;
+  char_pos.origin_ = CFX_PointF(3.0e38f, 0.0f);
+  char_pos.glyph_index_ = std::numeric_limits<uint32_t>::max();
+
+  CFX_TextRenderOptions options(CFX_TextRenderOptions::kLcd);
+  options.native_text = false;
+  EXPECT_TRUE(device->DrawNormalText(pdfium::span_from_ref(char_pos), &font,
+                                     10.0f, CFX_Matrix(), 0xff000000, options));
+}

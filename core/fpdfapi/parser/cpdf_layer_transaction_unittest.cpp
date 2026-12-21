@@ -527,15 +527,13 @@ TEST_F(CPDFLayerTransactionTest, StreamCopiesShareBytesUntilWritten) {
     RetainPtr<CPDF_Stream> copy =
         ToStream(layer()->GetMutableIndirectObject(objnum));
     ASSERT_NE(committed.Get(), copy.Get());
-    EXPECT_EQ(committed->GetInMemoryRawData().data(),
-              copy->GetInMemoryRawData().data());
+    EXPECT_EQ(committed->BackingView(), copy->BackingView());
     EXPECT_EQ(0u, layer()->GetTransactionStats().stream_bytes_copied);
 
     copy->SetData(after);
-    EXPECT_NE(committed->GetInMemoryRawData().data(),
-              copy->GetInMemoryRawData().data());
+    EXPECT_NE(committed->BackingView(), copy->BackingView());
     EXPECT_EQ(3u, committed->GetRawSize());
-    EXPECT_EQ('a', committed->GetInMemoryRawData()[0]);
+    EXPECT_EQ('a', committed->SnapshotData()->span()[0]);
     EXPECT_EQ(3, committed->GetDict()->GetIntegerFor("Length"));
     ASSERT_TRUE(commit ? layer()->CommitTransaction()
                        : layer()->AbortTransaction());
@@ -543,7 +541,7 @@ TEST_F(CPDFLayerTransactionTest, StreamCopiesShareBytesUntilWritten) {
     RetainPtr<const CPDF_Stream> effective =
         ToStream(layer()->GetIndirectObject(objnum));
     EXPECT_EQ(commit ? 4u : 3u, effective->GetRawSize());
-    EXPECT_EQ(commit ? 'x' : 'a', effective->GetInMemoryRawData()[0]);
+    EXPECT_EQ(commit ? 'x' : 'a', effective->SnapshotData()->span()[0]);
   }
 }
 
@@ -562,7 +560,7 @@ TEST_F(CPDFLayerTransactionTest, CostBesideALargeImage) {
     auto image =
         layer()->NewIndirect<CPDF_Stream>(std::move(bytes), std::move(dict));
     image_objnum = image->GetObjNum();
-    ASSERT_TRUE(image->IsMemoryBased());
+    ASSERT_TRUE(image->BackingView()->IsSelfContained());
   }
   SetMarker(layer(), kAnnot, 1);  // the annotation is already in the layer
 

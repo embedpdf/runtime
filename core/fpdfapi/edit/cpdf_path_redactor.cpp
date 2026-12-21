@@ -466,13 +466,8 @@ DifferenceResult SubtractRedaction(const SkPath& painted_path,
 
 void CopyStrokePaintToFill(CPDF_PathObject* object) {
   CPDF_ColorState& colors = object->mutable_color_state();
-  colors.SetFillColorRef(colors.GetStrokeColorRef());
-  const CPDF_Color* stroke_color = colors.GetStrokeColor();
-  if (stroke_color) {
-    CPDF_Color* fill_color = colors.GetMutableFillColor();
-    if (fill_color) {
-      *fill_color = *stroke_color;
-    }
+  if (colors.GetStrokeColor()) {
+    colors.CopyStrokeColorToFill();
     colors.SetFillColorSpaceResName(colors.GetStrokeColorSpaceResName());
     colors.SetFillPatternResName(colors.GetStrokePatternResName());
   }

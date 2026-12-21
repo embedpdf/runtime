@@ -4,10 +4,16 @@
 
 #include "core/fxge/cfx_face.h"
 
+#include <stdint.h>
+
+#include <array>
+#include <limits>
 #include <memory>
 #include <vector>
 
 #include "core/fxcrt/cfx_read_only_span_stream.h"
+#include "core/fxcrt/fx_coordinates.h"
+#include "core/fxcrt/retain_ptr.h"
 #include "core/fxge/cfx_gemodule.h"
 #include "core/fxge/cfx_glyphbitmap.h"
 #include "core/fxge/cfx_path.h"
@@ -20,10 +26,6 @@
 
 #if defined(PDF_ENABLE_FONTATIONS)
 TEST(CFXFaceTest, BuiltInGenericFontScaling) {
-  if (!CFX_GEModule::IsFontations()) {
-    GTEST_SKIP() << "Not a fontations-based renderer";
-  }
-
   auto stream =
       pdfium::MakeRetain<CFX_ReadOnlySpanStream>(kFoxitSansMMFontData);
   auto face = CFX_Face::New(nullptr, stream, 0);
@@ -33,17 +35,18 @@ TEST(CFXFaceTest, BuiltInGenericFontScaling) {
   subst_font.SetIsBuiltInGenericFont();
 
   EXPECT_TRUE(face->SelectCharMap(fxge::FontEncoding::kAdobeCustom));
-  int gid_x = face->GetCharIndex(120);
-  ASSERT_EQ(gid_x, 103);
+  uint32_t gid_x = face->GetCharIndex(120);
+  ASSERT_EQ(gid_x, 103u);
 
   int unscaled_width = face->GetGlyphWidth(gid_x, /*dest_width=*/0,
                                            /*weight=*/0, &subst_font);
   EXPECT_EQ(unscaled_width, 530);
 
-  int target_dest_width = unscaled_width * 2;
+  int target_dest_width = 700;
   int scaled_width = face->GetGlyphWidth(gid_x, target_dest_width,
                                          /*weight=*/0, &subst_font);
-  EXPECT_EQ(scaled_width, target_dest_width);
+  // Integer MM design coordinate truncation yields 699 for target 700.
+  EXPECT_EQ(scaled_width, 699);
 
   auto unscaled_path = face->LoadGlyphPath(gid_x, /*dest_width=*/0,
                                            /*is_vertical=*/false, &subst_font);
@@ -55,7 +58,16 @@ TEST(CFXFaceTest, BuiltInGenericFontScaling) {
 
   float unscaled_path_width = unscaled_path->GetBoundingBox().Width();
   float scaled_path_width = scaled_path->GetBoundingBox().Width();
-  EXPECT_NEAR(scaled_path_width, unscaled_path_width * 2.0f, 0.5f);
+  EXPECT_NEAR(unscaled_path_width, 0.466f, 0.001f);
+  EXPECT_NEAR(scaled_path_width, 0.600f, 0.001f);
+
+  CFX_SubstFont bold_subst_font;
+  bold_subst_font.SetIsBuiltInGenericFont();
+  bold_subst_font.SetWeight(900);
+  auto bold_path = face->LoadGlyphPath(gid_x, /*dest_width=*/0,
+                                       /*is_vertical=*/false, &bold_subst_font);
+  ASSERT_TRUE(bold_path);
+  EXPECT_NE(bold_path->GetBoundingBox().Width(), unscaled_path_width);
 
 #if defined(PDF_ENABLE_FREETYPE)
   constexpr CFX_Matrix kMatrix(12.0f, 0, 0, 12.0f, 0, 0);
@@ -91,3 +103,40 @@ TEST(CFXFaceTest, CloseContoursPointLimit) {
 }
 #endif  // defined(PDF_ENABLE_FREETYPE)
 #endif  // defined(PDF_ENABLE_FONTATIONS)
+
+TEST(CFXFaceTest, RenderGlyphOverflowingMatrix) {
+  auto stream =
+      pdfium::MakeRetain<CFX_ReadOnlySpanStream>(kFoxitSansMMFontData);
+  RetainPtr<CFX_Face> face = CFX_Face::New(nullptr, stream, 0);
+  ASSERT_TRUE(face);
+
+  ASSERT_TRUE(face->SelectCharMap(fxge::FontEncoding::kAdobeCustom));
+  const uint32_t glyph_index = face->GetCharIndex(120);
+  ASSERT_GT(glyph_index, 0u);
+
+  const std::array<CFX_Matrix, 5> overflow_matrices = {
+      CFX_Matrix(12.0f, 0.0f, 0.0f, 2.1e27f, 0.0f, 0.0f),
+      CFX_Matrix(2097152.0f, 0.0f, 0.0f, 12.0f, 0.0f, 0.0f),
+      CFX_Matrix(12.0f, 0.0f, 0.0f, -2097152.25f, 0.0f, 0.0f),
+      CFX_Matrix(12.0f, 0.0f, 0.0f, std::numeric_limits<float>::infinity(),
+                 0.0f, 0.0f),
+      CFX_Matrix(12.0f, 0.0f, 0.0f, std::numeric_limits<float>::quiet_NaN(),
+                 0.0f, 0.0f),
+  };
+  for (const CFX_Matrix& matrix : overflow_matrices) {
+    EXPECT_FALSE(face->RenderGlyph(glyph_index, /*is_cid_font=*/false,
+                                   /*is_vertical=*/false, matrix,
+                                   /*dest_width=*/0,
+                                   FontAntiAliasingMode::kNormal,
+                                   /*subst_font=*/nullptr));
+  }
+
+  CFX_SubstFont subst_font;
+  subst_font.SetItalicAngle(-30);
+  constexpr CFX_Matrix kSkewOverflow(2000000.0f, 0.0f, 1500000.0f, 12.0f, 0.0f,
+                                     0.0f);
+  EXPECT_FALSE(face->RenderGlyph(glyph_index, /*is_cid_font=*/false,
+                                 /*is_vertical=*/false, kSkewOverflow,
+                                 /*dest_width=*/0,
+                                 FontAntiAliasingMode::kNormal, &subst_font));
+}

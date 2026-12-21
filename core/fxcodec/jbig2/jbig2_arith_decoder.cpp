@@ -7,10 +7,10 @@
 #include "core/fxcodec/jbig2/jbig2_arith_decoder.h"
 
 #include <array>
-#include <iterator>
 
 #include "core/fxcodec/jbig2/jbig2_bit_stream.h"
 #include "core/fxcrt/check_op.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 
 namespace {
 
@@ -45,13 +45,13 @@ int JBig2ArithCtx::DecodeNLPS(const JBig2ArithQe& qe) {
     mps_ = !mps_;
   }
   i_ = qe.NLPS;
-  DCHECK_LT(i_, std::size(kQeTable));
+  DCHECK_LT(i_, kQeTable.size());
   return D;
 }
 
 int JBig2ArithCtx::DecodeNMPS(const JBig2ArithQe& qe) {
   i_ = qe.NMPS;
-  DCHECK_LT(i_, std::size(kQeTable));
+  DCHECK_LT(i_, kQeTable.size());
   return MPS();
 }
 
@@ -68,8 +68,6 @@ CJBig2_ArithDecoder::CJBig2_ArithDecoder(CJBig2_BitStream* pStream)
 CJBig2_ArithDecoder::~CJBig2_ArithDecoder() = default;
 
 int CJBig2_ArithDecoder::Decode(JBig2ArithCtx* pCX) {
-  CHECK_LT(pCX->I(), std::size(kQeTable));
-
   const JBig2ArithCtx::JBig2ArithQe& qe = kQeTable[pCX->I()];
   a_ -= qe.Qe;
   if ((c_ >> 16) < a_) {
@@ -87,6 +85,17 @@ int CJBig2_ArithDecoder::Decode(JBig2ArithCtx* pCX) {
   a_ = qe.Qe;
   ReadValueA();
   return D;
+}
+
+bool CJBig2_ArithDecoder::DecodeMpsRun(const JBig2ArithCtx& cx,
+                                       uint32_t count) {
+  const int64_t a = pdfium::strict_cast<int64_t>(a_) -
+                    pdfium::strict_cast<int64_t>(count) * kQeTable[cx.I()].Qe;
+  if (a < kDefaultAValue || a <= (c_ >> 16)) {
+    return false;
+  }
+  a_ = static_cast<unsigned int>(a);
+  return true;
 }
 
 void CJBig2_ArithDecoder::BYTEIN() {

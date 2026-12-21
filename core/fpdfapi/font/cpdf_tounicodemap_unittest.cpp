@@ -4,6 +4,7 @@
 
 #include "core/fpdfapi/font/cpdf_tounicodemap.h"
 
+#include "core/fpdfapi/font/cpdf_font.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
 #include "core/fxcrt/retain_ptr.h"
 #include "core/fxcrt/span.h"
@@ -74,7 +75,7 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFCharRejectsInvalidCidValues) {
         pdfium::MakeRetain<CPDF_Stream>(ByteStringView(input).unsigned_span());
     CPDF_ToUnicodeMap map(stream);
     EXPECT_EQ(L"", map.Lookup(0));
-    EXPECT_EQ(0u, map.ReverseLookup(0x0041));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0041));
     EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(0u));
   }
 }
@@ -85,8 +86,8 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFCharBadCount) {
         "1 beginbfchar<1><0041><2><0042>endbfchar";
     auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput1);
     CPDF_ToUnicodeMap map(stream);
-    EXPECT_EQ(0u, map.ReverseLookup(0x0041));
-    EXPECT_EQ(0u, map.ReverseLookup(0x0042));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0041));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0042));
     EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(1u));
     EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(2u));
   }
@@ -95,8 +96,8 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFCharBadCount) {
         "3 beginbfchar<1><0041><2><0042>endbfchar";
     auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput2);
     CPDF_ToUnicodeMap map(stream);
-    EXPECT_EQ(0u, map.ReverseLookup(0x0041));
-    EXPECT_EQ(0u, map.ReverseLookup(0x0042));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0041));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0042));
     EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(1u));
     EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(2u));
   }
@@ -282,8 +283,47 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeRejectsMismatchedBracket) {
   static constexpr uint8_t kInput[] = "1 beginbfrange<3><3>[<0041>}endbfrange";
   auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput);
   CPDF_ToUnicodeMap map(stream);
-  EXPECT_EQ(0u, map.ReverseLookup(0x0041));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0041));
   EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(3u));
+}
+
+TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeRejectsEmptyDest) {
+  static constexpr const char* kInputs[] = {
+      "1 beginbfrange<1><2><>endbfrange",
+      "1 beginbfrange<1><2><00>endbfrange",
+      "1 beginbfrange<1><2>foo endbfrange",
+      "1 beginbfrange<1><2>endbfrange",
+      "1 beginbfrange<1><2>foo<3><4><0041>endbfrange",
+      "2 beginbfrange<1><2><><3><4><0041>endbfrange",
+      "2 beginbfrange<1><2><0041><3><4><>endbfrange",
+      "1 beginbfrange<1><2>endbfrange<3><4><0041>endbfrange",
+  };
+
+  for (const char* input : kInputs) {
+    SCOPED_TRACE(input);
+    auto stream =
+        pdfium::MakeRetain<CPDF_Stream>(ByteStringView(input).unsigned_span());
+    CPDF_ToUnicodeMap map(stream);
+    for (uint32_t charcode = 1; charcode <= 4; ++charcode) {
+      EXPECT_EQ(L"", map.Lookup(charcode));
+      EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(charcode));
+    }
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0001));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0041));
+    EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0042));
+  }
+
+  static constexpr uint8_t kFollowedByValid[] =
+      "1 beginbfrange<1><2>foo endbfrange\n"
+      "1 beginbfrange<5><6><0050>endbfrange";
+  auto stream = pdfium::MakeRetain<CPDF_Stream>(kFollowedByValid);
+  CPDF_ToUnicodeMap map(stream);
+  EXPECT_EQ(L"", map.Lookup(1));
+  EXPECT_EQ(L"", map.Lookup(2));
+  EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(1u));
+  EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(2u));
+  EXPECT_EQ(L"P", map.Lookup(5));
+  EXPECT_EQ(L"Q", map.Lookup(6));
 }
 
 TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeBadCount) {
@@ -292,8 +332,8 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeBadCount) {
         "1 beginbfrange<1><2><0040><4><5><0050>endbfrange";
     auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput1);
     CPDF_ToUnicodeMap map(stream);
-    for (wchar_t unicode = 0x0039; unicode < 0x0053; ++unicode) {
-      EXPECT_EQ(0u, map.ReverseLookup(unicode));
+    for (uint32_t unicode = 0x0039; unicode < 0x0053; ++unicode) {
+      EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(unicode));
     }
     for (uint32_t charcode = 0; charcode < 7; ++charcode) {
       EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(charcode));
@@ -304,8 +344,8 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeBadCount) {
         "3 beginbfrange<1><2><0040><4><5><0050>endbfrange";
     auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput2);
     CPDF_ToUnicodeMap map(stream);
-    for (wchar_t unicode = 0x0039; unicode < 0x0053; ++unicode) {
-      EXPECT_EQ(0u, map.ReverseLookup(unicode));
+    for (uint32_t unicode = 0x0039; unicode < 0x0053; ++unicode) {
+      EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(unicode));
     }
     for (uint32_t charcode = 0; charcode < 7; ++charcode) {
       EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(charcode));
@@ -318,14 +358,14 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeGoodCount) {
       "2 beginbfrange<1><2><0040><4><5><0050>endbfrange";
   auto stream = pdfium::MakeRetain<CPDF_Stream>(kInput);
   CPDF_ToUnicodeMap map(stream);
-  EXPECT_EQ(0u, map.ReverseLookup(0x0039));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0039));
   EXPECT_EQ(1u, map.ReverseLookup(0x0040));
   EXPECT_EQ(2u, map.ReverseLookup(0x0041));
-  EXPECT_EQ(0u, map.ReverseLookup(0x0042));
-  EXPECT_EQ(0u, map.ReverseLookup(0x0049));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0042));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0049));
   EXPECT_EQ(4u, map.ReverseLookup(0x0050));
   EXPECT_EQ(5u, map.ReverseLookup(0x0051));
-  EXPECT_EQ(0u, map.ReverseLookup(0x0052));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x0052));
   EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(0u));
   EXPECT_EQ(1u, map.GetUnicodeCountByCharcodeForTesting(1u));
   EXPECT_EQ(1u, map.GetUnicodeCountByCharcodeForTesting(2u));
@@ -342,19 +382,12 @@ TEST(CPDFToUnicodeMapTest, HandleBeginBFRangeDestLargeValue) {
   CPDF_ToUnicodeMap map(stream);
   EXPECT_EQ(L"\xfff0", map.Lookup(0x10));
   EXPECT_EQ(L"\xfff1", map.Lookup(0x11));
-  // TODO(thestig): Should this return L"\xffff"?
-  EXPECT_EQ(L"", map.Lookup(0x1f));
-  EXPECT_EQ(L"", map.Lookup(0x20));
+  EXPECT_EQ(L"\xffff", map.Lookup(0x1f));
+  EXPECT_EQ(L"\U00010000", map.Lookup(0x20));
   EXPECT_EQ(16u, map.ReverseLookup(0xfff0));
   EXPECT_EQ(17u, map.ReverseLookup(0xfff1));
   EXPECT_EQ(31u, map.ReverseLookup(0xffff));
-#if defined(WCHAR_T_IS_32_BIT)
-  // TODO(crbug.com/374947848): Should be able to make this call if wchar_t is
-  // 16-bit.
-  // TODO(thestig): Should this reverse lookup work when the corresponding
-  // Lookup() call does not work?
   EXPECT_EQ(32u, map.ReverseLookup(0x10000));
-#endif
 }
 
 TEST(CPDFToUnicodeMapTest, InsertIntoMaps) {
@@ -433,9 +466,19 @@ TEST(CPDFToUnicodeMapTest, NonBmpUnicodeLookup) {
   static constexpr uint8_t kInput[] = "1 beginbfchar<01><d841de76>endbfchar";
   CPDF_ToUnicodeMap map(pdfium::MakeRetain<CPDF_Stream>(kInput));
   EXPECT_EQ(L"\xd841\xde76", map.Lookup(0x01));
-#if defined(WCHAR_T_IS_32_BIT)
-  // TODO(crbug.com/374947848): Should work if wchar_t is 16-bit.
   // TODO(crbug.com/374947848): Should return 1u.
-  EXPECT_EQ(0u, map.ReverseLookup(0x20676));
-#endif
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x20676));
+}
+
+TEST(CPDFToUnicodeMapTest, MultiCharReverseLookup) {
+  static constexpr uint8_t kInput[] =
+      "1 beginbfchar<01><00410042>endbfchar\n"
+      "1 beginbfrange<02><02>[<00430044>]endbfrange";
+  CPDF_ToUnicodeMap map(pdfium::MakeRetain<CPDF_Stream>(kInput));
+  EXPECT_EQ(L"AB", map.Lookup(0x01));
+  EXPECT_EQ(L"CD", map.Lookup(0x02));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x80000000));
+  EXPECT_EQ(CPDF_Font::kInvalidCharCode, map.ReverseLookup(0x80000001));
+  EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(0x01));
+  EXPECT_EQ(0u, map.GetUnicodeCountByCharcodeForTesting(0x02));
 }

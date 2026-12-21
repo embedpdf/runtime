@@ -9,12 +9,12 @@
 #include <math.h>
 
 #include <array>
-#include <iterator>
 #include <memory>
 #include <utility>
 
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/fx_system.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span_util.h"
 #include "core/fxcrt/stl_util.h"
 #include "core/fxge/cfx_charmap_resolver.h"
@@ -109,8 +109,8 @@ const FX_HATCHDATA kHatchPlaceHolder = {
     }};
 
 const FX_HATCHDATA& GetHatchBitmapData(size_t index) {
-  return index < std::size(kHatchBitmapData) ? kHatchBitmapData[index]
-                                             : kHatchPlaceHolder;
+  return index < kHatchBitmapData.size() ? kHatchBitmapData[index]
+                                         : kHatchPlaceHolder;
 }
 
 }  // namespace
@@ -309,8 +309,8 @@ void CFGAS_GEGraphics::FillPathWithShading(
         for (int32_t column = 0; column < width; column++) {
           float scale = 0.0f;
           if (axis_len_square) {
-            float y = static_cast<float>(row);
-            float x = static_cast<float>(column);
+            float y = pdfium::strict_cast<float>(row);
+            float x = pdfium::strict_cast<float>(column);
             scale = (((x - start_x) * x_span) + ((y - start_y) * y_span)) /
                     axis_len_square;
             if (isnan(scale) || scale < 0.0f) {
@@ -340,8 +340,8 @@ void CFGAS_GEGraphics::FillPathWithShading(
       for (int32_t row = 0; row < height; row++) {
         auto dib_buf = bmp->GetWritableScanlineAs<uint32_t>(row);
         for (int32_t column = 0; column < width; column++) {
-          float x = (float)(column);
-          float y = (float)(row);
+          float x = pdfium::strict_cast<float>(column);
+          float y = pdfium::strict_cast<float>(row);
           float b = -2 * (((x - start_x) * (end_x - start_x)) +
                           ((y - start_y) * (end_y - start_y)) +
                           (start_r * (end_r - start_r)));
@@ -405,8 +405,8 @@ void CFGAS_GEGraphics::SetDIBitsWithMatrix(RetainPtr<CFX_DIBBase> source,
   if (matrix.IsIdentity()) {
     render_device_->SetDIBits(source, 0, 0);
   } else {
-    CFX_Matrix m((float)source->GetWidth(), 0, 0, (float)source->GetHeight(), 0,
-                 0);
+    CFX_Matrix m(pdfium::strict_cast<float>(source->GetWidth()), 0, 0,
+                 pdfium::strict_cast<float>(source->GetHeight()), 0, 0);
     m.Concat(matrix);
     int32_t left;
     int32_t top;

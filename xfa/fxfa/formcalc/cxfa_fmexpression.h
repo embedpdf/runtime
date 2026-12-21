@@ -12,6 +12,7 @@
 
 #include "core/fxcrt/widestring.h"
 #include "core/fxcrt/widetext_buffer.h"
+#include "fxjs/gc/containers.h"
 #include "fxjs/gc/heap.h"
 #include "v8/include/cppgc/garbage-collected.h"
 #include "v8/include/cppgc/member.h"
@@ -328,10 +329,9 @@ class CXFA_FMCallExpression final : public CXFA_FMSimpleExpression {
   uint32_t IsMethodWithObjParam(const WideString& methodName) const;
 
  private:
-  CXFA_FMCallExpression(
-      CXFA_FMSimpleExpression* pExp,
-      std::vector<cppgc::Member<CXFA_FMSimpleExpression>>&& pArguments,
-      bool bIsSomMethod);
+  CXFA_FMCallExpression(CXFA_FMSimpleExpression* pExp,
+                        GCedVector<CXFA_FMSimpleExpression>* pArguments,
+                        bool bIsSomMethod);
 
   cppgc::Member<CXFA_FMSimpleExpression> exp_;
   std::vector<cppgc::Member<CXFA_FMSimpleExpression>> arguments_;
@@ -417,10 +417,9 @@ class CXFA_FMFunctionDefinition final : public CXFA_FMExpression {
   bool ToJavaScript(WideTextBuffer* js, ReturnType type) const override;
 
  private:
-  CXFA_FMFunctionDefinition(
-      WideString wsName,
-      std::vector<WideString>&& arguments,
-      std::vector<cppgc::Member<CXFA_FMExpression>>&& expressions);
+  CXFA_FMFunctionDefinition(WideString wsName,
+                            std::vector<WideString>&& arguments,
+                            GCedVector<CXFA_FMExpression>* expressions);
 
   const WideString name_;
   std::vector<WideString> const arguments_;
@@ -465,8 +464,8 @@ class CXFA_FMBlockExpression final : public CXFA_FMExpression {
   bool ToJavaScript(WideTextBuffer* js, ReturnType type) const override;
 
  private:
-  CXFA_FMBlockExpression(
-      std::vector<cppgc::Member<CXFA_FMExpression>>&& pExpressionList);
+  explicit CXFA_FMBlockExpression(
+      GCedVector<CXFA_FMExpression>* expression_list);
 
   std::vector<cppgc::Member<CXFA_FMExpression>> const expression_list_;
 };
@@ -494,11 +493,10 @@ class CXFA_FMIfExpression final : public CXFA_FMExpression {
   bool ToJavaScript(WideTextBuffer* js, ReturnType type) const override;
 
  private:
-  CXFA_FMIfExpression(
-      CXFA_FMSimpleExpression* pExpression,
-      CXFA_FMExpression* pIfExpression,
-      std::vector<cppgc::Member<CXFA_FMIfExpression>>&& pElseIfExpressions,
-      CXFA_FMExpression* pElseExpression);
+  CXFA_FMIfExpression(CXFA_FMSimpleExpression* pExpression,
+                      CXFA_FMExpression* pIfExpression,
+                      GCedVector<CXFA_FMIfExpression>* pElseIfExpressions,
+                      CXFA_FMExpression* pElseExpression);
 
   cppgc::Member<CXFA_FMSimpleExpression> const expression_;
   cppgc::Member<CXFA_FMExpression> const if_expression_;
@@ -578,10 +576,9 @@ class CXFA_FMForeachExpression final : public CXFA_FMExpression {
 
  private:
   // Takes ownership of |pAccessors|.
-  CXFA_FMForeachExpression(
-      WideString wsIdentifier,
-      std::vector<cppgc::Member<CXFA_FMSimpleExpression>>&& pAccessors,
-      CXFA_FMExpression* pList);
+  CXFA_FMForeachExpression(WideString wsIdentifier,
+                           GCedVector<CXFA_FMSimpleExpression>* pAccessors,
+                           CXFA_FMExpression* pList);
 
   const WideString identifier_;
   std::vector<cppgc::Member<CXFA_FMSimpleExpression>> const accessors_;
@@ -597,8 +594,7 @@ class CXFA_FMAST : public cppgc::GarbageCollected<CXFA_FMAST> {
   std::optional<WideTextBuffer> ToJavaScript() const;
 
  private:
-  explicit CXFA_FMAST(
-      std::vector<cppgc::Member<CXFA_FMExpression>> expressions);
+  explicit CXFA_FMAST(GCedVector<CXFA_FMExpression>* expressions);
 
   std::vector<cppgc::Member<CXFA_FMExpression>> const expressions_;
 };

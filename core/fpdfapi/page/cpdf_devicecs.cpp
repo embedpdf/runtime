@@ -71,11 +71,27 @@ std::optional<FX_RGB_STRUCT<float>> CPDF_DeviceCS::GetRGB(
   }
 }
 
+void CPDF_DeviceCS::GetDefaultValue(int iComponent,
+                                    float* value,
+                                    float* min,
+                                    float* max) const {
+  // The initial DeviceCMYK color is "0 0 0 1", per ISO 32000-1:2008 8.6.8.
+  if (GetFamily() == Family::kDeviceCMYK && iComponent == 3) {
+    *value = 1.0f;
+    *min = 0.0f;
+    *max = 1.0f;
+    return;
+  }
+
+  // Every other device color space component, including the DeviceCMYK C, M
+  // and Y components, has an initial value of 0, which is what
+  // CPDF_ColorSpace::GetDefaultValue() sets `value` to.
+  CPDF_ColorSpace::GetDefaultValue(iComponent, value, min, max);
+}
+
 void CPDF_DeviceCS::TranslateImageLine(pdfium::span<uint8_t> dest_span,
                                        pdfium::span<const uint8_t> src_span,
-                                       int pixels,
-                                       int image_width,
-                                       int image_height,
+                                       size_t pixels,
                                        bool is_transparency_mask) const {
   auto rgb_out = fxcrt::reinterpret_span<FX_RGB_STRUCT<uint8_t>>(dest_span);
   switch (GetFamily()) {
@@ -84,7 +100,7 @@ void CPDF_DeviceCS::TranslateImageLine(pdfium::span<uint8_t> dest_span,
       CHECK(!is_transparency_mask);
       // Compiler can't conclude src/dest don't overlap, avoid interleaved
       // loads and stores by not using an auto& reference here.
-      for (const auto pix : src_span.first(static_cast<size_t>(pixels))) {
+      for (const auto pix : src_span.first(pixels)) {
         rgb_out.front().red = pix;
         rgb_out.front().green = pix;
         rgb_out.front().blue = pix;
@@ -102,7 +118,7 @@ void CPDF_DeviceCS::TranslateImageLine(pdfium::span<uint8_t> dest_span,
       if (is_transparency_mask) {
         // Compiler can't conclude src/dest don't overlap, avoid interleaved
         // loads and stores by not using an auto& reference here.
-        for (const auto cmyk : cmyk_in.first(static_cast<size_t>(pixels))) {
+        for (const auto cmyk : cmyk_in.first(pixels)) {
           const int k = 255 - cmyk.key;
           rgb_out.front().red = ((255 - cmyk.cyan) * k) / 255;
           rgb_out.front().green = ((255 - cmyk.magenta) * k) / 255;
@@ -111,7 +127,7 @@ void CPDF_DeviceCS::TranslateImageLine(pdfium::span<uint8_t> dest_span,
         }
         break;
       }
-      for (const auto& cmyk : cmyk_in.first(static_cast<size_t>(pixels))) {
+      for (const auto& cmyk : cmyk_in.first(pixels)) {
         // TODO(tsepez): maybe this is a FX_BGR_STRUCT in reality?
         FX_RGB_STRUCT<uint8_t> rgb = AdobeCmykToStandardRgb(
             cmyk.cyan, cmyk.magenta, cmyk.yellow, cmyk.key);

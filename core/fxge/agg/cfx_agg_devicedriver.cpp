@@ -19,6 +19,7 @@
 #include "core/fxcrt/compiler_specific.h"
 #include "core/fxcrt/fx_safe_types.h"
 #include "core/fxcrt/notreached.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/unowned_ptr_exclusion.h"
 #include "core/fxcrt/zip.h"
@@ -1441,8 +1442,9 @@ bool CFX_AggDeviceDriver::SetClip_PathFill(
   std::optional<CFX_FloatRect> maybe_rectf = path.GetRect(pObject2Device);
   if (maybe_rectf.has_value()) {
     CFX_FloatRect& rectf = maybe_rectf.value();
-    rectf.Intersect(CFX_FloatRect(0, 0, static_cast<float>(GetPixelWidth()),
-                                  static_cast<float>(GetPixelHeight())));
+    rectf.Intersect(
+        CFX_FloatRect(0, 0, pdfium::strict_cast<float>(GetPixelWidth()),
+                      pdfium::strict_cast<float>(GetPixelHeight())));
     FX_RECT rect = rectf.GetOuterRect();
     clip_rgn_->IntersectRect(rect);
     return true;
@@ -1453,8 +1455,8 @@ bool CFX_AggDeviceDriver::SetClip_PathFill(
   BuildAggPath(path, pObject2Device, path_data);
   path_data.end_poly();
   agg::rasterizer_scanline_aa& rasterizer =
-      workspace.InitialRasterizer(static_cast<float>(GetPixelWidth()),
-                                  static_cast<float>(GetPixelHeight()));
+      workspace.InitialRasterizer(pdfium::strict_cast<float>(GetPixelWidth()),
+                                  pdfium::strict_cast<float>(GetPixelHeight()));
   rasterizer.add_path(path_data);
   rasterizer.filling_rule(GetAlternateOrWindingFillType(fill_options));
   SetClipMask(rasterizer);
@@ -1475,8 +1477,8 @@ bool CFX_AggDeviceDriver::SetClip_PathStroke(
   agg::path_storage& path_data = workspace.EmptyPath();
   BuildAggPath(path, nullptr, path_data);
   agg::rasterizer_scanline_aa& rasterizer =
-      workspace.InitialRasterizer(static_cast<float>(GetPixelWidth()),
-                                  static_cast<float>(GetPixelHeight()));
+      workspace.InitialRasterizer(pdfium::strict_cast<float>(GetPixelWidth()),
+                                  pdfium::strict_cast<float>(GetPixelHeight()));
   RasterizeStroke(&rasterizer, &path_data, workspace.solid_stroke(),
                   pObject2Device, pGraphState, 1.0f, false);
   rasterizer.filling_rule(agg::fill_non_zero);
@@ -1853,4 +1855,3 @@ bool CFX_RenderDevice::AttachAggImpl(RetainPtr<CFX_DIBitmap> pBitmap,
       std::move(pBitmap), bRgbByteOrder, std::move(pBackdropBitmap)));
   return true;
 }
-

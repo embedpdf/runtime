@@ -1237,14 +1237,14 @@ void ExpectDisplayProgramDrawsTheKeptFont(const std::string& pdf,
   for (int character = 0x21; character <= 0x7e; ++character) {
     const uint32_t code =
         font->CharCodeFromUnicode(static_cast<wchar_t>(character));
-    const int source_glyph = font->GlyphFromCharCode(code, nullptr);
-    if (source_glyph <= 0) {
-      EXPECT_EQ(0, display_face->GetCharIndex(character)) << character;
+    const uint32_t source_glyph = font->GlyphFromCharCode(code, nullptr);
+    if (source_glyph == CFX_Face::kInvalidGlyphIndex || source_glyph == 0) {
+      EXPECT_EQ(0u, display_face->GetCharIndex(character)) << character;
       continue;
     }
     ++compared;
-    const int display_glyph = display_face->GetCharIndex(character);
-    ASSERT_GT(display_glyph, 0) << character;
+    const uint32_t display_glyph = display_face->GetCharIndex(character);
+    ASSERT_GT(display_glyph, 0u) << character;
     std::optional<CFX_GlyphOutline> expected =
         source_face->LoadUnscaledGlyphOutline(source_glyph);
     std::optional<CFX_GlyphOutline> actual =
@@ -1269,8 +1269,10 @@ void ExpectDisplayProgramDrawsTheKeptFont(const std::string& pdf,
   for (uint32_t scalar = 1; scalar < 0x3000; ++scalar) {
     const uint32_t code =
         font->CharCodeFromUnicode(static_cast<wchar_t>(scalar));
-    const bool written = code != CPDF_Font::kInvalidCharCode && code != 0 &&
-                         font->GlyphFromCharCode(code, nullptr) > 0 &&
+    const uint32_t glyph = code != CPDF_Font::kInvalidCharCode && code != 0
+                               ? font->GlyphFromCharCode(code, nullptr)
+                               : CFX_Face::kInvalidGlyphIndex;
+    const bool written = glyph != CFX_Face::kInvalidGlyphIndex && glyph != 0 &&
                          !font->UnicodeFromCharCode(code).IsEmpty();
     EXPECT_EQ(written, Covers(ranges, scalar)) << scalar;
     EXPECT_EQ(written, display_face->GetCharIndex(scalar) > 0) << scalar;

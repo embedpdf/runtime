@@ -27,6 +27,7 @@
 #include "core/fxcrt/fx_codepage.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/notreached.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/stl_util.h"
 #include "core/fxcrt/xml/cfx_xmldocument.h"
@@ -423,21 +424,23 @@ DataVector<uint8_t> XFA_Base64Decode(const ByteString& bsStr) {
         break;
       }
       if (buffer[i + 2] == '=') {
-        dwLimb = ((uint32_t)kInvBase64[buffer[i]] << 6) |
-                 ((uint32_t)kInvBase64[buffer[i + 1]]);
+        dwLimb = (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i]]) << 6) |
+                 pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 1]]);
         result.push_back((uint8_t)(dwLimb >> 4) & 0xFF);
       } else {
-        dwLimb = ((uint32_t)kInvBase64[buffer[i]] << 12) |
-                 ((uint32_t)kInvBase64[buffer[i + 1]] << 6) |
-                 ((uint32_t)kInvBase64[buffer[i + 2]]);
+        dwLimb =
+            (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i]]) << 12) |
+            (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 1]]) << 6) |
+            pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 2]]);
         result.push_back((uint8_t)(dwLimb >> 10) & 0xFF);
         result.push_back((uint8_t)(dwLimb >> 2) & 0xFF);
       }
     } else {
-      dwLimb = ((uint32_t)kInvBase64[buffer[i]] << 18) |
-               ((uint32_t)kInvBase64[buffer[i + 1]] << 12) |
-               ((uint32_t)kInvBase64[buffer[i + 2]] << 6) |
-               ((uint32_t)kInvBase64[buffer[i + 3]]);
+      dwLimb =
+          (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i]]) << 18) |
+          (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 1]]) << 12) |
+          (pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 2]]) << 6) |
+          pdfium::strict_cast<uint32_t>(kInvBase64[buffer[i + 3]]);
       result.push_back((uint8_t)(dwLimb >> 16) & 0xff);
       result.push_back((uint8_t)(dwLimb >> 8) & 0xff);
       result.push_back((uint8_t)(dwLimb) & 0xff);
@@ -548,89 +551,119 @@ bool SplitDateTime(const WideString& wsDateTime,
   return true;
 }
 
-// Stack allocated. Using containers of members would be correct here
-// if advanced GC worked with STL.
-using NodeSet = std::set<cppgc::Member<CXFA_Node>>;
-using NodeSetPair = std::pair<NodeSet, NodeSet>;
-using NodeSetPairMap = std::map<uint32_t, NodeSetPair>;
-using NodeSetPairMapMap = std::map<CXFA_Node*, NodeSetPairMap>;
-using NodeVector = std::vector<cppgc::Member<CXFA_Node>>;
+using NodeSet = GCedSet<CXFA_Node>;
 
-NodeVector NodesSortedByDocumentIdx(const NodeSet& rgNodeSet) {
-  if (rgNodeSet.empty()) {
-    return NodeVector();
+class NodeSetPair final : public cppgc::GarbageCollected<NodeSetPair> {
+ public:
+  explicit NodeSetPair(cppgc::AllocationHandle& handle)
+      : first(cppgc::MakeGarbageCollected<NodeSet>(handle)),
+        second(cppgc::MakeGarbageCollected<NodeSet>(handle)) {}
+
+  void Trace(cppgc::Visitor* visitor) const {
+    visitor->Trace(first);
+    visitor->Trace(second);
   }
 
-  NodeVector rgNodeArray;
-  CXFA_Node* pCommonParent = (*rgNodeSet.begin())->GetParent();
+  cppgc::Member<NodeSet> first;
+  cppgc::Member<NodeSet> second;
+};
+
+using NodeSetPairMap = GCedMap<uint32_t, NodeSetPair>;
+using NodeSetPairMapMap = GCedMap<CXFA_Node, NodeSetPairMap>;
+using NodeVector = GCedVector<CXFA_Node>;
+
+cppgc::Persistent<NodeVector> NodesSortedByDocumentIdx(
+    cppgc::AllocationHandle& handle,
+    const NodeSet* rgNodeSet) {
+  cppgc::Persistent<NodeVector> rgNodeArray =
+      cppgc::MakeGarbageCollected<NodeVector>(handle);
+  if (rgNodeSet->storage.empty()) {
+    return rgNodeArray;
+  }
+
+  CXFA_Node* pCommonParent = (*rgNodeSet->storage.begin())->GetParent();
   for (CXFA_Node* pNode = pCommonParent->GetFirstChild(); pNode;
        pNode = pNode->GetNextSibling()) {
-    if (pdfium::Contains(rgNodeSet, pNode)) {
-      rgNodeArray.push_back(pNode);
+    if (pdfium::Contains(rgNodeSet->storage, pNode)) {
+      rgNodeArray->storage.push_back(pNode);
     }
   }
   return rgNodeArray;
 }
 
-NodeSetPair* NodeSetPairForNode(CXFA_Node* pNode, NodeSetPairMapMap* map) {
+NodeSetPair* NodeSetPairForNode(cppgc::AllocationHandle& handle,
+                                CXFA_Node* pNode,
+                                NodeSetPairMapMap* map) {
   CXFA_Node* pParentNode = pNode->GetParent();
   uint32_t dwNameHash = pNode->GetNameHash();
   if (!pParentNode || !dwNameHash) {
     return nullptr;
   }
 
-  return &((*map)[pParentNode][dwNameHash]);
+  cppgc::Member<NodeSetPairMap>& inner_map = map->storage[pParentNode];
+  if (!inner_map) {
+    inner_map = cppgc::MakeGarbageCollected<NodeSetPairMap>(handle);
+  }
+  cppgc::Member<NodeSetPair>& pair = inner_map->storage[dwNameHash];
+  if (!pair) {
+    pair = cppgc::MakeGarbageCollected<NodeSetPair>(handle, handle);
+  }
+  return pair;
 }
 
-void ReorderDataNodes(const NodeSet& sSet1,
-                      const NodeSet& sSet2,
+void ReorderDataNodes(cppgc::AllocationHandle& handle,
+                      const NodeSet* sSet1,
+                      const NodeSet* sSet2,
                       bool bInsertBefore) {
-  NodeSetPairMapMap rgMap;
-  for (CXFA_Node* pNode : sSet1) {
-    NodeSetPair* pNodeSetPair = NodeSetPairForNode(pNode, &rgMap);
+  cppgc::Persistent<NodeSetPairMapMap> rgMap =
+      cppgc::MakeGarbageCollected<NodeSetPairMapMap>(handle);
+  for (CXFA_Node* pNode : sSet1->storage) {
+    NodeSetPair* pNodeSetPair = NodeSetPairForNode(handle, pNode, rgMap.Get());
     if (pNodeSetPair) {
-      pNodeSetPair->first.insert(pNode);
+      pNodeSetPair->first->storage.insert(pNode);
     }
   }
-  for (CXFA_Node* pNode : sSet2) {
-    NodeSetPair* pNodeSetPair = NodeSetPairForNode(pNode, &rgMap);
+  for (CXFA_Node* pNode : sSet2->storage) {
+    NodeSetPair* pNodeSetPair = NodeSetPairForNode(handle, pNode, rgMap.Get());
     if (pNodeSetPair) {
-      if (pdfium::Contains(pNodeSetPair->first, pNode)) {
-        pNodeSetPair->first.erase(pNode);
+      if (pdfium::Contains(pNodeSetPair->first->storage, pNode)) {
+        pNodeSetPair->first->storage.erase(pNode);
       } else {
-        pNodeSetPair->second.insert(pNode);
+        pNodeSetPair->second->storage.insert(pNode);
       }
     }
   }
-  for (auto& iter1 : rgMap) {
-    NodeSetPairMap* pNodeSetPairMap = &iter1.second;
-    for (auto& iter2 : *pNodeSetPairMap) {
-      NodeSetPair* pNodeSetPair = &iter2.second;
-      if (!pNodeSetPair->first.empty() && !pNodeSetPair->second.empty()) {
-        NodeVector rgNodeArray1 = NodesSortedByDocumentIdx(pNodeSetPair->first);
-        NodeVector rgNodeArray2 =
-            NodesSortedByDocumentIdx(pNodeSetPair->second);
+  for (auto& iter1 : rgMap->storage) {
+    NodeSetPairMap* pNodeSetPairMap = iter1.second.Get();
+    for (auto& iter2 : pNodeSetPairMap->storage) {
+      NodeSetPair* pNodeSetPair = iter2.second.Get();
+      if (!pNodeSetPair->first->storage.empty() &&
+          !pNodeSetPair->second->storage.empty()) {
+        cppgc::Persistent<NodeVector> rgNodeArray1 =
+            NodesSortedByDocumentIdx(handle, pNodeSetPair->first.Get());
+        cppgc::Persistent<NodeVector> rgNodeArray2 =
+            NodesSortedByDocumentIdx(handle, pNodeSetPair->second.Get());
         CXFA_Node* pParentNode = nullptr;
         CXFA_Node* pBeforeNode = nullptr;
         if (bInsertBefore) {
-          pBeforeNode = rgNodeArray2.front();
+          pBeforeNode = rgNodeArray2->storage.front();
           pParentNode = pBeforeNode->GetParent();
         } else {
-          CXFA_Node* pLastNode = rgNodeArray2.back();
+          CXFA_Node* pLastNode = rgNodeArray2->storage.back();
           pParentNode = pLastNode->GetParent();
           pBeforeNode = pLastNode->GetNextSibling();
         }
-        for (auto& pCurNode : rgNodeArray1) {
+        for (auto& pCurNode : rgNodeArray1->storage) {
           pParentNode->RemoveChildAndNotify(pCurNode, true);
           pParentNode->InsertChildAndNotify(pCurNode, pBeforeNode);
         }
       }
     }
-    pNodeSetPairMap->clear();
+    pNodeSetPairMap->storage.clear();
   }
 }
 
-float GetEdgeThickness(const std::vector<CXFA_Stroke*>& strokes,
+float GetEdgeThickness(pdfium::span<CXFA_Stroke* const, 8> strokes,
                        bool b3DStyle,
                        int32_t nIndex) {
   float fThickness = 0.0f;
@@ -704,11 +737,12 @@ CXFA_Node* FindFirstSiblingNamed(CXFA_Node* parent, uint32_t dwNameHash) {
 CXFA_Node* FindFirstSiblingNamedInList(CXFA_Node* parent,
                                        uint32_t dwNameHash,
                                        Mask<XFA_NodeFilter> dwFilter) {
-  for (CXFA_Node* child : parent->GetNodeListWithFilter(dwFilter)) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> node_list =
+      parent->GetNodeListWithFilter(dwFilter);
+  for (auto& child : node_list->storage) {
     if (child->GetNameHash() == dwNameHash) {
       return child;
     }
-
     CXFA_Node* result = FindFirstSiblingNamed(child, dwNameHash);
     if (result) {
       return result;
@@ -731,11 +765,12 @@ CXFA_Node* FindFirstSiblingOfClass(CXFA_Node* parent, XFA_Element element) {
 CXFA_Node* FindFirstSiblingOfClassInList(CXFA_Node* parent,
                                          XFA_Element element,
                                          Mask<XFA_NodeFilter> dwFilter) {
-  for (CXFA_Node* child : parent->GetNodeListWithFilter(dwFilter)) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> node_list =
+      parent->GetNodeListWithFilter(dwFilter);
+  for (auto& child : node_list->storage) {
     if (child->GetElementType() == element) {
       return child;
     }
-
     CXFA_Node* result = FindFirstSiblingOfClass(child, element);
     if (result) {
       return result;
@@ -766,23 +801,23 @@ WideString GetNameExpressionSinglePath(CXFA_Node* pNode) {
 
 void TraverseSiblings(CXFA_Node* parent,
                       uint32_t dwNameHash,
-                      std::vector<CXFA_Node*>* pSiblings,
+                      GCedVector<CXFA_Node>* pSiblings,
                       bool bIsClassName) {
   DCHECK(parent);
   DCHECK(pSiblings);
-  for (CXFA_Node* child :
-       parent->GetNodeListWithFilter(XFA_NodeFilter::kChildren)) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> node_list =
+      parent->GetNodeListWithFilter(XFA_NodeFilter::kChildren);
+  for (auto& child : node_list->storage) {
     if (child->GetElementType() == XFA_Element::Variables) {
       continue;
     }
-
     if (bIsClassName) {
       if (child->GetClassHashCode() == dwNameHash) {
-        pSiblings->push_back(child);
+        pSiblings->storage.push_back(child);
       }
     } else {
       if (child->GetNameHash() == dwNameHash) {
-        pSiblings->push_back(child);
+        pSiblings->storage.push_back(child);
       }
     }
     if (child->IsTransparent() &&
@@ -794,22 +829,23 @@ void TraverseSiblings(CXFA_Node* parent,
 
 void TraversePropertiesOrSiblings(CXFA_Node* parent,
                                   uint32_t dwNameHash,
-                                  std::vector<CXFA_Node*>* pSiblings,
+                                  GCedVector<CXFA_Node>* pSiblings,
                                   bool bIsClassName) {
   DCHECK(parent);
   DCHECK(pSiblings);
-  for (CXFA_Node* child :
-       parent->GetNodeListWithFilter(XFA_NodeFilter::kProperties)) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> node_list =
+      parent->GetNodeListWithFilter(XFA_NodeFilter::kProperties);
+  for (auto& child : node_list->storage) {
     if (bIsClassName) {
       if (child->GetClassHashCode() == dwNameHash) {
-        pSiblings->push_back(child);
+        pSiblings->storage.push_back(child);
       }
     } else {
       if (child->GetNameHash() == dwNameHash) {
         if (child->GetElementType() != XFA_Element::PageSet &&
             child->GetElementType() != XFA_Element::Extras &&
             child->GetElementType() != XFA_Element::Items) {
-          pSiblings->push_back(child);
+          pSiblings->storage.push_back(child);
         }
       }
     }
@@ -817,7 +853,7 @@ void TraversePropertiesOrSiblings(CXFA_Node* parent,
       TraverseSiblings(child, dwNameHash, pSiblings, bIsClassName);
     }
   }
-  if (pSiblings->empty()) {
+  if (pSiblings->storage.empty()) {
     TraverseSiblings(parent, dwNameHash, pSiblings, bIsClassName);
   }
 }
@@ -1123,7 +1159,7 @@ CXFA_Node* CXFA_Node::GetContainerParent() const {
 }
 
 bool CXFA_Node::IsValidInPacket(XFA_PacketType packet) const {
-  uint32_t bitflag = 1 << static_cast<uint8_t>(packet);
+  uint32_t bitflag = 1 << pdfium::strict_cast<uint8_t>(packet);
   return !!(valid_packets_ & static_cast<XFA_XDPPACKET>(bitflag));
 }
 
@@ -1241,21 +1277,27 @@ XFA_AttributeType CXFA_Node::GetAttributeType(XFA_Attribute type) const {
   return data ? data->type : XFA_AttributeType::CData;
 }
 
-std::vector<CXFA_Node*> CXFA_Node::GetNodeListForType(XFA_Element eTypeFilter) {
-  std::vector<CXFA_Node*> nodes;
+cppgc::Persistent<GCedVector<CXFA_Node>> CXFA_Node::GetNodeListForType(
+    XFA_Element eTypeFilter) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> nodes =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
   for (CXFA_Node* pChild = GetFirstChild(); pChild;
        pChild = pChild->GetNextSibling()) {
     if (pChild->GetElementType() == eTypeFilter) {
-      nodes.push_back(pChild);
+      nodes->storage.push_back(pChild);
     }
   }
   return nodes;
 }
 
-std::vector<CXFA_Node*> CXFA_Node::GetNodeListWithFilter(
+cppgc::Persistent<GCedVector<CXFA_Node>> CXFA_Node::GetNodeListWithFilter(
     Mask<XFA_NodeFilter> dwFilter) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> nodes =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
   if (!dwFilter) {
-    return std::vector<CXFA_Node*>();
+    return nodes;
   }
 
   const bool bFilterChildren = !!(dwFilter & XFA_NodeFilter::kChildren);
@@ -1263,11 +1305,10 @@ std::vector<CXFA_Node*> CXFA_Node::GetNodeListWithFilter(
   const bool bFilterOneOfProperties =
       !!(dwFilter & XFA_NodeFilter::kOneOfProperty);
 
-  std::vector<CXFA_Node*> nodes;
   if (bFilterChildren && bFilterProperties && !bFilterOneOfProperties) {
     for (CXFA_Node* pChild = GetFirstChild(); pChild;
          pChild = pChild->GetNextSibling()) {
-      nodes.push_back(pChild);
+      nodes->storage.push_back(pChild);
     }
     return nodes;
   }
@@ -1276,22 +1317,22 @@ std::vector<CXFA_Node*> CXFA_Node::GetNodeListWithFilter(
        pChild = pChild->GetNextSibling()) {
     if (HasProperty(pChild->GetElementType())) {
       if (bFilterProperties) {
-        nodes.push_back(pChild);
+        nodes->storage.push_back(pChild);
       } else if (bFilterOneOfProperties &&
                  HasPropertyFlag(pChild->GetElementType(),
                                  XFA_PropertyFlag::kOneOf)) {
-        nodes.push_back(pChild);
+        nodes->storage.push_back(pChild);
       } else if (bFilterChildren &&
                  (pChild->GetElementType() == XFA_Element::Variables ||
                   pChild->GetElementType() == XFA_Element::PageSet)) {
-        nodes.push_back(pChild);
+        nodes->storage.push_back(pChild);
       }
     } else if (bFilterChildren) {
-      nodes.push_back(pChild);
+      nodes->storage.push_back(pChild);
     }
   }
 
-  if (!bFilterOneOfProperties || !nodes.empty()) {
+  if (!bFilterOneOfProperties || !nodes->storage.empty()) {
     return nodes;
   }
 
@@ -1306,7 +1347,7 @@ std::vector<CXFA_Node*> CXFA_Node::GetNodeListWithFilter(
   if (pNewNode) {
     InsertChildAndNotify(pNewNode, nullptr);
     pNewNode->SetInitializedFlagAndNotify();
-    nodes.push_back(pNewNode);
+    nodes->storage.push_back(pNewNode);
   }
   return nodes;
 }
@@ -1359,8 +1400,15 @@ CXFA_Node* CXFA_Node::GetBindData() {
   return GetBindingNode();
 }
 
-std::vector<CXFA_Node*> CXFA_Node::GetBindItemsCopy() const {
-  return pdfium::ToVector<CXFA_Node*>(binding_nodes_);
+cppgc::Persistent<GCedVector<CXFA_Node>> CXFA_Node::GetBindItemsCopy() const {
+  cppgc::Persistent<GCedVector<CXFA_Node>> nodes =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
+  nodes->storage.reserve(binding_nodes_.size());
+  for (auto& node : binding_nodes_) {
+    nodes->storage.push_back(node);
+  }
+  return nodes;
 }
 
 void CXFA_Node::AddBindItem(CXFA_Node* pFormNode) {
@@ -1444,7 +1492,9 @@ CXFA_Node* CXFA_Node::GetContainerNode() {
     }
 
     CXFA_Node* pFieldNode = nullptr;
-    for (auto* pFormNode : pDataNode->GetBindItemsCopy()) {
+    cppgc::Persistent<GCedVector<CXFA_Node>> items_copy =
+        pDataNode->GetBindItemsCopy();
+    for (auto& pFormNode : items_copy->storage) {
       if (!pFormNode || pFormNode->HasRemovedChildren()) {
         continue;
       }
@@ -1814,8 +1864,11 @@ CXFA_Node* CXFA_Node::GetOneChildOfClass(WideStringView wsClass) {
   return FindFirstSiblingOfClass(this, element);
 }
 
-std::vector<CXFA_Node*> CXFA_Node::GetSiblings(bool bIsClassName) {
-  std::vector<CXFA_Node*> siblings;
+cppgc::Persistent<GCedVector<CXFA_Node>> CXFA_Node::GetSiblings(
+    bool bIsClassName) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> siblings =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
   CXFA_Node* parent = GetParent();
   if (!parent) {
     return siblings;
@@ -1828,7 +1881,8 @@ std::vector<CXFA_Node*> CXFA_Node::GetSiblings(bool bIsClassName) {
   }
 
   uint32_t dwNameHash = bIsClassName ? GetClassHashCode() : GetNameHash();
-  TraversePropertiesOrSiblings(parent, dwNameHash, &siblings, bIsClassName);
+  TraversePropertiesOrSiblings(parent, dwNameHash, siblings.Get(),
+                               bIsClassName);
   return siblings;
 }
 
@@ -1845,10 +1899,13 @@ size_t CXFA_Node::GetIndex(bool bIsProperty, bool bIsClassIndex) {
     }
   }
   uint32_t dwHashName = bIsClassIndex ? GetClassHashCode() : GetNameHash();
-  std::vector<CXFA_Node*> siblings;
-  TraversePropertiesOrSiblings(parent, dwHashName, &siblings, bIsClassIndex);
-  for (size_t i = 0; i < siblings.size(); ++i) {
-    if (siblings[i] == this) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> siblings =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
+  TraversePropertiesOrSiblings(parent, dwHashName, siblings.Get(),
+                               bIsClassIndex);
+  for (size_t i = 0; i < siblings->storage.size(); ++i) {
+    if (siblings->storage[i] == this) {
       return i;
     }
   }
@@ -2048,7 +2105,10 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
         iCount > 0 ? item->GetNextSibling() : GetNextSibling();
     GetParent()->InsertChildAndNotify(pNewInstance, pNextSibling);
     if (bMoveDataBindingNodes) {
-      NodeSet sNew;
+      cppgc::AllocationHandle& handle =
+          GetDocument()->GetHeap()->GetAllocationHandle();
+      cppgc::Persistent<NodeSet> sNew =
+          cppgc::MakeGarbageCollected<NodeSet>(handle);
       CXFA_NodeIteratorTemplate<CXFA_Node,
                                 CXFA_TraverseStrategy_XFAContainerNode>
           sIteratorNew(pNewInstance);
@@ -2056,10 +2116,11 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
            pNode = sIteratorNew.MoveToNext()) {
         CXFA_Node* pDataNode = pNode->GetBindData();
         if (pDataNode) {
-          sNew.insert(pDataNode);
+          sNew->storage.insert(pDataNode);
         }
       }
-      NodeSet sAfter;
+      cppgc::Persistent<NodeSet> sAfter =
+          cppgc::MakeGarbageCollected<NodeSet>(handle);
       CXFA_NodeIteratorTemplate<CXFA_Node,
                                 CXFA_TraverseStrategy_XFAContainerNode>
           sIteratorAfter(pNextSibling);
@@ -2067,10 +2128,10 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
            pNode = sIteratorAfter.MoveToNext()) {
         CXFA_Node* pDataNode = pNode->GetBindData();
         if (pDataNode) {
-          sAfter.insert(pDataNode);
+          sAfter->storage.insert(pDataNode);
         }
       }
-      ReorderDataNodes(sNew, sAfter, false);
+      ReorderDataNodes(handle, sNew.Get(), sAfter.Get(), false);
     }
   } else {
     CXFA_Node* pBeforeInstance = GetItemIfExists(iPos);
@@ -2081,7 +2142,10 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
 
     GetParent()->InsertChildAndNotify(pNewInstance, pBeforeInstance);
     if (bMoveDataBindingNodes) {
-      NodeSet sNew;
+      cppgc::AllocationHandle& handle =
+          GetDocument()->GetHeap()->GetAllocationHandle();
+      cppgc::Persistent<NodeSet> sNew =
+          cppgc::MakeGarbageCollected<NodeSet>(handle);
       CXFA_NodeIteratorTemplate<CXFA_Node,
                                 CXFA_TraverseStrategy_XFAContainerNode>
           sIteratorNew(pNewInstance);
@@ -2089,10 +2153,11 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
            pNode = sIteratorNew.MoveToNext()) {
         CXFA_Node* pDataNode = pNode->GetBindData();
         if (pDataNode) {
-          sNew.insert(pDataNode);
+          sNew->storage.insert(pDataNode);
         }
       }
-      NodeSet sBefore;
+      cppgc::Persistent<NodeSet> sBefore =
+          cppgc::MakeGarbageCollected<NodeSet>(handle);
       CXFA_NodeIteratorTemplate<CXFA_Node,
                                 CXFA_TraverseStrategy_XFAContainerNode>
           sIteratorBefore(pBeforeInstance);
@@ -2100,10 +2165,10 @@ void CXFA_Node::InsertItem(CXFA_Node* pNewInstance,
            pNode = sIteratorBefore.MoveToNext()) {
         CXFA_Node* pDataNode = pNode->GetBindData();
         if (pDataNode) {
-          sBefore.insert(pDataNode);
+          sBefore->storage.insert(pDataNode);
         }
       }
-      ReorderDataNodes(sNew, sBefore, true);
+      ReorderDataNodes(handle, sNew.Get(), sBefore.Get(), true);
     }
   }
 }
@@ -2991,11 +3056,12 @@ CXFA_Node::BoolScriptResult CXFA_Node::ExecuteBoolScript(
         }
       }
       if (context->GetScriptNodeArray()) {
-        for (CXFA_Node* pRefNode : context->GetScriptNodeArray()->storage) {
+        cppgc::Persistent<GCedVector<CXFA_Node>> node_array =
+            context->GetScriptNodeArray();
+        for (auto& pRefNode : node_array->storage) {
           if (pRefNode == this) {
             continue;
           }
-
           CJX_Object::CalcData* pGlobalData =
               pRefNode->JSObject()->GetOrCreateCalcData(doc->GetHeap());
           if (!pdfium::Contains(pGlobalData->globals_, this)) {
@@ -3209,7 +3275,7 @@ CFX_RectF CXFA_Node::GetUIMargin() {
     auto [iType, bVisible, fThickness] = border->Get3DStyle();
     if (!left.has_value() || !top.has_value() || !right.has_value() ||
         !bottom.has_value()) {
-      std::vector<CXFA_Stroke*> strokes = border->GetStrokes();
+      std::array<CXFA_Stroke*, 8> strokes = border->GetStrokes();
       if (!top.has_value()) {
         top = GetEdgeThickness(strokes, bVisible, 0);
       }
@@ -3232,7 +3298,9 @@ std::vector<cppgc::Persistent<CXFA_Event>> CXFA_Node::GetEventsByActivity(
     XFA_AttributeValue iActivity,
     bool bIsFormReady) {
   std::vector<cppgc::Persistent<CXFA_Event>> events;
-  for (CXFA_Node* node : GetNodeListForType(XFA_Element::Event)) {
+  cppgc::Persistent<GCedVector<CXFA_Node>> event_nodes =
+      GetNodeListForType(XFA_Element::Event);
+  for (CXFA_Node* node : event_nodes->storage) {
     auto* event = static_cast<CXFA_Event*>(node);
     if (event->GetActivity() != iActivity) {
       continue;
@@ -4269,7 +4337,7 @@ void CXFA_Node::SetCheckState(XFA_CheckState eCheckState) {
     WideString wsContent;
     while (pText) {
       i++;
-      if (i == static_cast<int32_t>(eCheckState)) {
+      if (i == pdfium::strict_cast<int32_t>(eCheckState)) {
         wsContent = pText->JSObject()->GetContent(false);
         break;
       }
@@ -4454,7 +4522,9 @@ bool CXFA_Node::IsListBox() {
 }
 
 size_t CXFA_Node::CountChoiceListItems(bool bSaveValue) {
-  std::vector<CXFA_Node*> pItems;
+  cppgc::Persistent<GCedVector<CXFA_Node>> pItems =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          GetDocument()->GetHeap()->GetAllocationHandle());
   int32_t iCount = 0;
   for (CXFA_Node* pNode = GetFirstChild(); pNode;
        pNode = pNode->GetNextSibling()) {
@@ -4462,7 +4532,7 @@ size_t CXFA_Node::CountChoiceListItems(bool bSaveValue) {
       continue;
     }
     iCount++;
-    pItems.push_back(pNode);
+    pItems->storage.push_back(pNode);
     if (iCount == 2) {
       break;
     }
@@ -4471,14 +4541,14 @@ size_t CXFA_Node::CountChoiceListItems(bool bSaveValue) {
     return 0;
   }
 
-  CXFA_Node* pItem = pItems[0];
+  CXFA_Node* pItem = pItems->storage[0];
   if (iCount > 1) {
     bool bItemOneHasSave =
-        pItems[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        pItems->storage[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
     bool bItemTwoHasSave =
-        pItems[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        pItems->storage[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
     if (bItemOneHasSave != bItemTwoHasSave && bSaveValue == bItemTwoHasSave) {
-      pItem = pItems[1];
+      pItem = pItems->storage[1];
     }
   }
   return pItem->CountChildren(XFA_Element::Unknown, false);
@@ -4486,7 +4556,9 @@ size_t CXFA_Node::CountChoiceListItems(bool bSaveValue) {
 
 std::optional<WideString> CXFA_Node::GetChoiceListItem(int32_t nIndex,
                                                        bool bSaveValue) {
-  std::vector<CXFA_Node*> pItemsArray;
+  cppgc::Persistent<GCedVector<CXFA_Node>> pItemsArray =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          GetDocument()->GetHeap()->GetAllocationHandle());
   int32_t iCount = 0;
   for (CXFA_Node* pNode = GetFirstChild(); pNode;
        pNode = pNode->GetNextSibling()) {
@@ -4495,7 +4567,7 @@ std::optional<WideString> CXFA_Node::GetChoiceListItem(int32_t nIndex,
     }
 
     ++iCount;
-    pItemsArray.push_back(pNode);
+    pItemsArray->storage.push_back(pNode);
     if (iCount == 2) {
       break;
     }
@@ -4504,14 +4576,14 @@ std::optional<WideString> CXFA_Node::GetChoiceListItem(int32_t nIndex,
     return std::nullopt;
   }
 
-  CXFA_Node* pItems = pItemsArray[0];
+  CXFA_Node* pItems = pItemsArray->storage[0];
   if (iCount > 1) {
     bool bItemOneHasSave =
-        pItemsArray[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        pItemsArray->storage[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
     bool bItemTwoHasSave =
-        pItemsArray[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        pItemsArray->storage[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
     if (bItemOneHasSave != bItemTwoHasSave && bSaveValue == bItemTwoHasSave) {
-      pItems = pItemsArray[1];
+      pItems = pItemsArray->storage[1];
     }
   }
   if (!pItems) {
@@ -4528,25 +4600,27 @@ std::optional<WideString> CXFA_Node::GetChoiceListItem(int32_t nIndex,
 }
 
 std::vector<WideString> CXFA_Node::GetChoiceListItems(bool bSaveValue) {
-  std::vector<CXFA_Node*> items;
-  for (CXFA_Node* pNode = GetFirstChild(); pNode && items.size() < 2;
+  cppgc::Persistent<GCedVector<CXFA_Node>> items =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          GetDocument()->GetHeap()->GetAllocationHandle());
+  for (CXFA_Node* pNode = GetFirstChild(); pNode && items->storage.size() < 2;
        pNode = pNode->GetNextSibling()) {
     if (pNode->GetElementType() == XFA_Element::Items) {
-      items.push_back(pNode);
+      items->storage.push_back(pNode);
     }
   }
-  if (items.empty()) {
+  if (items->storage.empty()) {
     return std::vector<WideString>();
   }
 
-  CXFA_Node* pItem = items.front();
-  if (items.size() > 1) {
+  CXFA_Node* pItem = items->storage.front();
+  if (items->storage.size() > 1) {
     bool bItemOneHasSave =
-        items[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        items->storage[0]->JSObject()->GetBoolean(XFA_Attribute::Save);
     bool bItemTwoHasSave =
-        items[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
+        items->storage[1]->JSObject()->GetBoolean(XFA_Attribute::Save);
     if (bItemOneHasSave != bItemTwoHasSave && bSaveValue == bItemTwoHasSave) {
-      pItem = items[1];
+      pItem = items->storage[1];
     }
   }
 
@@ -4764,27 +4838,29 @@ void CXFA_Node::InsertItem(const WideString& wsLabel,
 }
 
 WideString CXFA_Node::GetItemLabel(WideStringView wsValue) const {
-  std::vector<CXFA_Node*> listitems;
+  cppgc::Persistent<GCedVector<CXFA_Node>> listitems =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          document_->GetHeap()->GetAllocationHandle());
   CXFA_Node* pItems = GetFirstChild();
   for (; pItems; pItems = pItems->GetNextSibling()) {
     if (pItems->GetElementType() != XFA_Element::Items) {
       continue;
     }
-    listitems.push_back(pItems);
+    listitems->storage.push_back(pItems);
   }
 
-  if (listitems.size() <= 1) {
+  if (listitems->storage.size() <= 1) {
     return WideString(wsValue);
   }
 
-  CXFA_Node* pLabelItems = listitems[0];
+  CXFA_Node* pLabelItems = listitems->storage[0];
   bool bSave = pLabelItems->JSObject()->GetBoolean(XFA_Attribute::Save);
   CXFA_Node* pSaveItems = nullptr;
   if (bSave) {
     pSaveItems = pLabelItems;
-    pLabelItems = listitems[1];
+    pLabelItems = listitems->storage[1];
   } else {
-    pSaveItems = listitems[1];
+    pSaveItems = listitems->storage[1];
   }
 
   int32_t iCount = 0;
@@ -4808,27 +4884,29 @@ WideString CXFA_Node::GetItemLabel(WideStringView wsValue) const {
 
 WideString CXFA_Node::GetItemValue(WideStringView wsLabel) {
   int32_t iCount = 0;
-  std::vector<CXFA_Node*> listitems;
+  cppgc::Persistent<GCedVector<CXFA_Node>> listitems =
+      cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
+          GetDocument()->GetHeap()->GetAllocationHandle());
   for (CXFA_Node* pItems = GetFirstChild(); pItems;
        pItems = pItems->GetNextSibling()) {
     if (pItems->GetElementType() != XFA_Element::Items) {
       continue;
     }
     iCount++;
-    listitems.push_back(pItems);
+    listitems->storage.push_back(pItems);
   }
   if (iCount <= 1) {
     return WideString(wsLabel);
   }
 
-  CXFA_Node* pLabelItems = listitems[0];
+  CXFA_Node* pLabelItems = listitems->storage[0];
   bool bSave = pLabelItems->JSObject()->GetBoolean(XFA_Attribute::Save);
   CXFA_Node* pSaveItems = nullptr;
   if (bSave) {
     pSaveItems = pLabelItems;
-    pLabelItems = listitems[1];
+    pLabelItems = listitems->storage[1];
   } else {
-    pSaveItems = listitems[1];
+    pSaveItems = listitems->storage[1];
   }
   iCount = 0;
 

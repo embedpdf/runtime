@@ -40,10 +40,6 @@ config("pdfium_common_config") {
     defines += [ "PDF_ENABLE_RUST_JPEG" ]
   }
 
-  if (pdf_enable_rust_png) {
-    defines += [ "PDF_ENABLE_RUST_PNG" ]
-  }
-
   if (pdf_use_partition_alloc) {
     defines += [ "PDF_USE_PARTITION_ALLOC" ]
   }
@@ -112,8 +108,8 @@ config("pdfium_common_config") {
       defines += [ "PDF_ENABLE_UNOWNED_PTR_EXCLUSION" ]
     }
 
-    # Catch misuse of cppgc in XFA.
     if (pdf_enable_xfa) {
+      # Catch general misuse of cppgc in XFA.
       cflags += [
         "-Xclang",
         "-add-plugin",
@@ -121,12 +117,20 @@ config("pdfium_common_config") {
         "blink-gc-plugin",
       ]
 
-      # Disable GC plugin forbidding off-heap collections of GCed:
+      # Disable GC plugin forbidding off-heap collections of GCed.
       cflags += [
         "-Xclang",
         "-plugin-arg-blink-gc-plugin",
         "-Xclang",
         "disable-off-heap-collections-of-gced-check",
+      ]
+
+      # Enable a subset of the above for STL containers
+      cflags += [
+        "-Xclang",
+        "-plugin-arg-blink-gc-plugin",
+        "-Xclang",
+        "enable-off-heap-collections-of-gced-on-stack-check",
       ]
     }
   }
@@ -327,6 +331,10 @@ component("pdfium") {
       "AppKit.framework",
       "CoreFoundation.framework",
     ]
+  } else if (is_apple) {
+    # EmbedPDF(apple-platforms): CoreFoundation on every Apple platform. AppKit
+    # is the Mac's alone.
+    frameworks = [ "CoreFoundation.framework" ]
   }
 
   if (pdf_is_complete_lib) {

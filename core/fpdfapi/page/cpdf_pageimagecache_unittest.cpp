@@ -183,8 +183,10 @@ TEST(CPDFDocPageDataTest, GetImageRebindsPromotedStream) {
 
   EXPECT_EQ(image.Get(), cached_image.Get());
   EXPECT_EQ(promoted_stream.Get(), cached_image->GetStream().Get());
-  pdfium::span<const uint8_t> raw_data =
-      cached_image->GetStream()->GetInMemoryRawData();
+  RetainPtr<CFX_ReadOnlySpanStream> raw =
+      cached_image->GetStream()->SnapshotData();
+  ASSERT_TRUE(raw);
+  pdfium::span<const uint8_t> raw_data = raw->span();
   ASSERT_EQ(3u, raw_data.size());
   EXPECT_EQ(4u, raw_data[0]);
   EXPECT_EQ(5u, raw_data[1]);
@@ -210,8 +212,10 @@ TEST(CPDFDocPageDataTest, OverwriteStreamInPlaceUpdatesCachedImage) {
 
   EXPECT_EQ(last_objnum, document.GetLastObjNum());
   EXPECT_EQ(image.Get(), cached_image.Get());
-  pdfium::span<const uint8_t> raw_data =
-      cached_image->GetStream()->GetInMemoryRawData();
+  RetainPtr<CFX_ReadOnlySpanStream> raw =
+      cached_image->GetStream()->SnapshotData();
+  ASSERT_TRUE(raw);
+  pdfium::span<const uint8_t> raw_data = raw->span();
   ASSERT_EQ(3u, raw_data.size());
   EXPECT_EQ(7u, raw_data[0]);
   EXPECT_EQ(8u, raw_data[1]);

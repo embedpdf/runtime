@@ -154,7 +154,7 @@ WideString CreateECCBlock(const WideString& codewords, size_t numECWords) {
   DCHECK_GT(numECWords, 0);
 
   const size_t len = codewords.GetLength();
-  static constexpr size_t kFactorTableNum = std::size(FACTORS);
+  static constexpr size_t kFactorTableNum = FACTORS.size();
   size_t table = 0;
   while (table < kFactorTableNum && FACTORS[table].size() != numECWords) {
     ++table;
@@ -177,8 +177,7 @@ WideString CreateECCBlock(const WideString& codewords, size_t numECWords) {
       }
     }
     if (m != 0 && FACTORS[table][0] != 0) {
-      ecc_span[0] =
-          static_cast<uint16_t>(ALOG[(LOG[m] + LOG[FACTORS[table][0]]) % 255]);
+      ecc_span[0] = ALOG[(LOG[m] + LOG[FACTORS[table][0]]) % 255];
     } else {
       ecc_span[0] = 0;
     }

@@ -8,21 +8,24 @@
 #include <algorithm>
 #include <array>
 #include <limits>
+#include <string>
 #include <type_traits>
+#include <vector>
 
 #include "core/fxcodec/jpx/cjpx_decoder.h"
 #include "core/fxcodec/jpx/jpx_decode_utils.h"
 #include "core/fxcrt/fx_memcpy_wrappers.h"
 #include "core/fxcrt/fx_memory.h"
+#include "core/fxcrt/span.h"
+#include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "testing/utils/file_util.h"
+#include "testing/utils/path_service.h"
 #include "third_party/libopenjpeg/src/opj_malloc.h"
 
 namespace fxcodec {
 
 namespace {
-
-constexpr OPJ_OFF_T kSkipError = static_cast<OPJ_OFF_T>(-1);
-constexpr OPJ_SIZE_T kReadError = static_cast<OPJ_SIZE_T>(-1);
 
 constexpr auto kStreamData = std::to_array<const uint8_t>({
     // clang-format off
@@ -31,6 +34,11 @@ constexpr auto kStreamData = std::to_array<const uint8_t>({
     // clang-format on
 });
 
+std::vector<uint8_t> LoadTestFile(const char* filename) {
+  std::string file_path = PathService::GetTestFilePath(filename);
+  return GetFileContents(file_path.c_str());
+}
+
 }  // namespace
 
 TEST(fxcodec, DecodeDataNullDecodeData) {
@@ -38,8 +46,8 @@ TEST(fxcodec, DecodeDataNullDecodeData) {
   DecodeData* ptr = nullptr;
 
   // Error codes, not segvs, should callers pass us a nullptr pointer.
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, sizeof(buffer), ptr));
-  EXPECT_EQ(kSkipError, opj_skip_from_memory(1, ptr));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, sizeof(buffer), ptr));
+  EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(1, ptr));
   EXPECT_FALSE(opj_seek_from_memory(1, ptr));
 }
 
@@ -49,19 +57,19 @@ TEST(fxcodec, DecodeDataNullStream) {
 
   // Reads of size 0 do nothing but return an error code.
   std::ranges::fill(buffer, 0xbd);
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 0, &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 0, &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Reads of nonzero size do nothing but return an error code.
   std::ranges::fill(buffer, 0xbd);
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, sizeof(buffer), &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, sizeof(buffer), &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Skips of size 0 always return an error code.
-  EXPECT_EQ(kSkipError, opj_skip_from_memory(0, &dd));
+  EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(0, &dd));
 
   // Skips of nonzero size always return an error code.
-  EXPECT_EQ(kSkipError, opj_skip_from_memory(1, &dd));
+  EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(1, &dd));
 
   // Seeks to 0 offset return in error.
   EXPECT_FALSE(opj_seek_from_memory(0, &dd));
@@ -77,19 +85,19 @@ TEST(fxcodec, DecodeDataZeroSize) {
 
   // Reads of size 0 do nothing but return an error code.
   std::ranges::fill(buffer, 0xbd);
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 0, &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 0, &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Reads of nonzero size do nothing but return an error code.
   std::ranges::fill(buffer, 0xbd);
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, sizeof(buffer), &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, sizeof(buffer), &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Skips of size 0 always return an error code.
-  EXPECT_EQ(kSkipError, opj_skip_from_memory(0, &dd));
+  EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(0, &dd));
 
   // Skips of nonzero size always return an error code.
-  EXPECT_EQ(kSkipError, opj_skip_from_memory(1, &dd));
+  EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(1, &dd));
 
   // Seeks to 0 offset return in error.
   EXPECT_FALSE(opj_seek_from_memory(0, &dd));
@@ -144,7 +152,7 @@ TEST(fxcodec, DecodeDataReadInBounds) {
 
     // Read of size 0 at EOF is still an error.
     std::ranges::fill(buffer, 0xbd);
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 0, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 0, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
 }
@@ -208,7 +216,7 @@ TEST(fxcodec, DecodeDataReadBeyondBounds) {
 
     // Read of 6 more gets nothing and leaves rest of buffer intact.
     std::ranges::fill(buffer, 0xbd);
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 6, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 6, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
 }
@@ -243,7 +251,7 @@ TEST(fxcodec, DecodeDataSkip) {
 
     // Next read fails.
     std::ranges::fill(buffer, 0xbd);
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
   {
@@ -254,7 +262,7 @@ TEST(fxcodec, DecodeDataSkip) {
     EXPECT_EQ(8u, opj_skip_from_memory(8, &dd));
 
     // Next read fails.
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
   {
@@ -265,7 +273,7 @@ TEST(fxcodec, DecodeDataSkip) {
     EXPECT_EQ(9u, opj_skip_from_memory(9, &dd));
 
     // Next read fails.
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
   {
@@ -279,7 +287,7 @@ TEST(fxcodec, DecodeDataSkip) {
               opj_skip_from_memory(std::numeric_limits<OPJ_OFF_T>::max(), &dd));
 
     // Next read fails. If it succeeds, it may mean we wrapped.
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
   {
@@ -288,7 +296,7 @@ TEST(fxcodec, DecodeDataSkip) {
     // Negative skip within buffer not is allowed, position unchanged.
     std::ranges::fill(buffer, 0xbd);
     EXPECT_EQ(4u, opj_skip_from_memory(4, &dd));
-    EXPECT_EQ(kSkipError, opj_skip_from_memory(-2, &dd));
+    EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(-2, &dd));
 
     // Next read succeeds as if nothing has happenned.
     EXPECT_EQ(1u, opj_read_from_memory(buffer, 1, &dd));
@@ -297,7 +305,7 @@ TEST(fxcodec, DecodeDataSkip) {
 
     // Negative skip before buffer is not allowed, position unchanged.
     std::ranges::fill(buffer, 0xbd);
-    EXPECT_EQ(kSkipError, opj_skip_from_memory(-4, &dd));
+    EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(-4, &dd));
 
     // Next read succeeds as if nothing has happenned.
     EXPECT_EQ(1u, opj_read_from_memory(buffer, 1, &dd));
@@ -310,7 +318,7 @@ TEST(fxcodec, DecodeDataSkip) {
     // Negative skip way before buffer is not allowed, doesn't wrap
     std::ranges::fill(buffer, 0xbd);
     EXPECT_EQ(4u, opj_skip_from_memory(4, &dd));
-    EXPECT_EQ(kSkipError,
+    EXPECT_EQ(kOpjSkipError,
               opj_skip_from_memory(std::numeric_limits<OPJ_OFF_T>::min(), &dd));
 
     // Next read succeeds. If it fails, it may mean we wrapped.
@@ -324,10 +332,10 @@ TEST(fxcodec, DecodeDataSkip) {
     // Negative skip after EOS isn't alowed, still EOS.
     std::ranges::fill(buffer, 0xbd);
     EXPECT_EQ(8u, opj_skip_from_memory(8, &dd));
-    EXPECT_EQ(kSkipError, opj_skip_from_memory(-4, &dd));
+    EXPECT_EQ(kOpjSkipError, opj_skip_from_memory(-4, &dd));
 
     // Next read fails.
-    EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+    EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
     EXPECT_EQ(0xbd, buffer[0]);
   }
 }
@@ -361,7 +369,7 @@ TEST(fxcodec, DecodeDataSeek) {
   // Seeking exactly to EOS is allowed but read fails.
   std::ranges::fill(buffer, 0xbd);
   EXPECT_TRUE(opj_seek_from_memory(8, &dd));
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Seeking back to zero offset is allowed and read succeeds.
@@ -374,7 +382,7 @@ TEST(fxcodec, DecodeDataSeek) {
   // Seeking beyond end of stream is allowed but read fails.
   std::ranges::fill(buffer, 0xbd);
   EXPECT_TRUE(opj_seek_from_memory(16, &dd));
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 
   // Seeking within buffer after seek past EOF restores good state.
@@ -387,7 +395,7 @@ TEST(fxcodec, DecodeDataSeek) {
   // Seeking way beyond EOS is allowed, doesn't wrap, and read fails.
   std::ranges::fill(buffer, 0xbd);
   EXPECT_TRUE(opj_seek_from_memory(std::numeric_limits<OPJ_OFF_T>::max(), &dd));
-  EXPECT_EQ(kReadError, opj_read_from_memory(buffer, 1, &dd));
+  EXPECT_EQ(kOpjReadError, opj_read_from_memory(buffer, 1, &dd));
   EXPECT_EQ(0xbd, buffer[0]);
 }
 
@@ -644,6 +652,112 @@ TEST(fxcodec, ColorSyccToRGB) {
     opj_image_data_free(img.comps[2].data);
   });
   FX_Free(img.comps);
+}
+
+TEST(fxcodec, Decode1bppUnsigned) {
+  const std::vector<uint8_t> j2k_data = LoadTestFile("jpx_1bit_10x2.j2k");
+  ASSERT_FALSE(j2k_data.empty());
+  auto decoder =
+      CJPX_Decoder::Create(j2k_data, CJPX_Decoder::ColorSpaceOption::kNone,
+                           /*resolution_levels_to_skip=*/0,
+                           /*strict_mode=*/true);
+  ASSERT_TRUE(decoder);
+
+  constexpr uint32_t kPitch = 4;
+  std::array<uint8_t, kPitch * 2> dest;
+  dest.fill(0xA5);
+  // Before StartDecode().
+  EXPECT_FALSE(decoder->CanDecode1bpp());
+  EXPECT_FALSE(decoder->Decode1bpp(dest, kPitch));
+
+  ASSERT_TRUE(decoder->StartDecode());
+  EXPECT_TRUE(decoder->CanDecode1bpp());
+  const CJPX_Decoder::JpxImageInfo info = decoder->GetInfo();
+  EXPECT_EQ(10u, info.width);
+  EXPECT_EQ(2u, info.height);
+  EXPECT_EQ(1u, info.channels);
+
+  // Pitch or buffer too small.
+  EXPECT_FALSE(decoder->Decode1bpp(dest, kPitch - 1));
+  EXPECT_FALSE(
+      decoder->Decode1bpp(pdfium::span(dest).first(dest.size() - 1), kPitch));
+
+  ASSERT_TRUE(decoder->Decode1bpp(dest, kPitch));
+  EXPECT_THAT(dest, testing::ElementsAre(0xAC, 0x80, 0x00, 0x00, 0x53, 0x40,
+                                         0x00, 0x00));
+
+  // Larger pitch and trailing bytes past `height * pitch`.
+  constexpr uint32_t kWidePitch = 8;
+  std::array<uint8_t, kWidePitch * 2 + 2> wide_dest;
+  wide_dest.fill(0xA5);
+  ASSERT_TRUE(decoder->Decode1bpp(wide_dest, kWidePitch));
+  EXPECT_THAT(wide_dest,
+              testing::ElementsAre(0xAC, 0x80, 0x00, 0x00, 0x00, 0x00, 0x00,
+                                   0x00, 0x53, 0x40, 0x00, 0x00, 0x00, 0x00,
+                                   0x00, 0x00, 0xA5, 0xA5));
+}
+
+TEST(fxcodec, Decode1bppSigned) {
+  const std::vector<uint8_t> j2k_data = LoadTestFile("jpx_1bit_signed_8x2.j2k");
+  ASSERT_FALSE(j2k_data.empty());
+  auto decoder =
+      CJPX_Decoder::Create(j2k_data, CJPX_Decoder::ColorSpaceOption::kNone,
+                           /*resolution_levels_to_skip=*/0,
+                           /*strict_mode=*/true);
+  ASSERT_TRUE(decoder);
+  ASSERT_TRUE(decoder->StartDecode());
+  EXPECT_TRUE(decoder->CanDecode1bpp());
+
+  constexpr uint32_t kPitch = 4;
+  std::array<uint8_t, kPitch * 2> dest;
+  dest.fill(0xA5);
+  ASSERT_TRUE(decoder->Decode1bpp(dest, kPitch));
+  EXPECT_THAT(dest, testing::ElementsAre(0x6B, 0x00, 0x00, 0x00, 0x94, 0x00,
+                                         0x00, 0x00));
+}
+
+TEST(fxcodec, Decode1bppRejectsNon1BitOrMultiChannel) {
+  const std::vector<uint8_t> gray_data = LoadTestFile("gray.jp2");
+  ASSERT_FALSE(gray_data.empty());
+  auto decoder_8bit =
+      CJPX_Decoder::Create(gray_data, CJPX_Decoder::ColorSpaceOption::kNone,
+                           /*resolution_levels_to_skip=*/0,
+                           /*strict_mode=*/true);
+  ASSERT_TRUE(decoder_8bit);
+  ASSERT_TRUE(decoder_8bit->StartDecode());
+  EXPECT_EQ(1u, decoder_8bit->GetInfo().channels);
+  EXPECT_FALSE(decoder_8bit->CanDecode1bpp());
+
+  std::array<uint8_t, 16> dest = {};
+  EXPECT_FALSE(decoder_8bit->Decode1bpp(dest, 4));
+
+  const std::vector<uint8_t> rgb_data = LoadTestFile("jpx_1bit_rgb_2x2.j2k");
+  ASSERT_FALSE(rgb_data.empty());
+  auto decoder_3ch =
+      CJPX_Decoder::Create(rgb_data, CJPX_Decoder::ColorSpaceOption::kNone,
+                           /*resolution_levels_to_skip=*/0,
+                           /*strict_mode=*/true);
+  ASSERT_TRUE(decoder_3ch);
+  ASSERT_TRUE(decoder_3ch->StartDecode());
+  EXPECT_EQ(3u, decoder_3ch->GetInfo().channels);
+  EXPECT_FALSE(decoder_3ch->CanDecode1bpp());
+  EXPECT_FALSE(decoder_3ch->Decode1bpp(dest, 4));
+}
+
+TEST(fxcodec, Decode1bppAfterFailedStartDecode) {
+  const std::vector<uint8_t> j2k_data = LoadTestFile("jpx_1bit_10x2.j2k");
+  ASSERT_GT(j2k_data.size(), 118u);
+  // Truncate after main header.
+  auto decoder = CJPX_Decoder::Create(pdfium::span(j2k_data).first<118u>(),
+                                      CJPX_Decoder::ColorSpaceOption::kNone,
+                                      /*resolution_levels_to_skip=*/0,
+                                      /*strict_mode=*/true);
+  ASSERT_TRUE(decoder);
+  ASSERT_FALSE(decoder->StartDecode());
+  EXPECT_FALSE(decoder->CanDecode1bpp());
+
+  std::array<uint8_t, 8> dest = {};
+  EXPECT_FALSE(decoder->Decode1bpp(dest, 4));
 }
 
 }  // namespace fxcodec

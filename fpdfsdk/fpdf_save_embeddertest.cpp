@@ -117,6 +117,35 @@ TEST_F(FPDFSaveEmbedderTest, SaveCopiedDoc) {
   EXPECT_TRUE(FPDF_SaveAsCopy(output_doc.get(), this, 0));
 }
 
+TEST_F(FPDFSaveEmbedderTest, SaveFilteredMetadata) {
+  ASSERT_TRUE(OpenDocument("metadata_filtered.pdf"));
+  ASSERT_TRUE(FPDF_SaveAsCopy(document(), this, FPDF_NO_INCREMENTAL));
+
+  // XMP metadata whose filters can be undone is written decoded, without
+  // /Filter and /DecodeParms.
+  EXPECT_THAT(GetString(),
+              HasSubstr("<</Length 152/Subtype/XML/Type/Metadata>>stream\r\n"
+                        "<?xpacket begin="));
+  EXPECT_THAT(GetString(), HasSubstr("<dc:title>Compressed XMP</dc:title>"));
+
+  // XMP metadata whose filters cannot all be undone is written as is.
+  // An image filter:
+  EXPECT_THAT(
+      GetString(),
+      HasSubstr("<</Filter/DCTDecode/Length 19/Subtype/XML/Type/Metadata>>"
+                "stream\r\nnot really DCT data\r\nendstream"));
+  // A filter that fails to decode the data:
+  EXPECT_THAT(
+      GetString(),
+      HasSubstr("<</Filter/FlateDecode/Length 21/Subtype/XML/Type/Metadata>>"
+                "stream\r\nnot really Flate data\r\nendstream"));
+  // A filter pipeline that ends in an image filter:
+  EXPECT_THAT(GetString(),
+              HasSubstr("<</Filter[/ASCIIHexDecode/DCTDecode]/Length 38"
+                        "/Subtype/XML/Type/Metadata>>stream\r\n"
+                        "6e6f74207265616c6c79204443542064617461\r\nendstream"));
+}
+
 TEST_F(FPDFSaveEmbedderTest, Bug42271133) {
   ASSERT_TRUE(OpenDocument("bug_42271133.pdf"));
   ScopedPage page = LoadScopedPage(0);
@@ -150,6 +179,24 @@ TEST_F(FPDFSaveEmbedderTest, Bug42271133) {
   EXPECT_EQ(180u, r);
   EXPECT_EQ(180u, g);
   EXPECT_EQ(180u, b);
+}
+
+// Regression test for crbug.com/502030568.
+TEST_F(FPDFSaveEmbedderTest, SaveFormWithLargeMatrix) {
+  ASSERT_TRUE(OpenDocument("form_large_matrix.pdf"));
+  EXPECT_TRUE(FPDF_SaveAsCopy(document(), this, 0));
+
+  static constexpr char kExpectedMatrix[] =
+      "/Matrix[ 9223372000000000000 0 0 9223372000000000000 0 0]";
+  EXPECT_THAT(GetString(), Not(HasSubstr("/Matrix[ 0 0 0 0 0 0]")));
+  EXPECT_THAT(GetString(), HasSubstr(kExpectedMatrix));
+
+  // Verify saving the reloaded document stays stable.
+  ScopedSavedDoc saved_doc = OpenScopedSavedDocument();
+  ASSERT_TRUE(saved_doc);
+  ClearString();
+  EXPECT_TRUE(FPDF_SaveAsCopy(saved_doc.get(), this, 0));
+  EXPECT_THAT(GetString(), HasSubstr(kExpectedMatrix));
 }
 
 TEST_F(FPDFSaveEmbedderTest, SaveLinearizedDoc) {

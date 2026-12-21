@@ -57,7 +57,7 @@ class CPDF_CIDFont final : public CPDF_Font {
 
   // CPDF_Font:
   CPDF_CIDFont* AsCIDFont() override;
-  int GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) override;
+  uint32_t GlyphFromCharCode(uint32_t charcode, bool* pVertGlyph) override;
   int GetCharWidth(uint32_t charcode) override;
   FX_RECT GetCharBBox(uint32_t charcode) override;
   uint32_t GetNextChar(ByteStringView pString, size_t* pOffset) const override;
@@ -67,7 +67,7 @@ class CPDF_CIDFont final : public CPDF_Font {
   bool IsUnicodeCompatible() const override;
   bool Load() override;
   WideString UnicodeFromCharCode(uint32_t charcode) const override;
-  uint32_t CharCodeFromUnicode(wchar_t Unicode) const override;
+  uint32_t CharCodeFromUnicode(uint32_t unicode) const override;
 
   uint16_t CIDFromCharCode(uint32_t charcode) const;
   const CIDTransform* GetCIDTransform(uint16_t cid) const;
@@ -84,8 +84,8 @@ class CPDF_CIDFont final : public CPDF_Font {
   CPDF_CIDFont(CPDF_Document* document, RetainPtr<CPDF_Dictionary> font_dict);
 
   void LoadGB2312();
-  int GetGlyphIndex(uint32_t unicodeb, bool* pVertGlyph);
-  int GetVerticalGlyph(int index, bool* pVertGlyph);
+  uint32_t GetGlyphIndex(uint32_t unicodeb, bool* pVertGlyph);
+  uint32_t GetVerticalGlyph(uint32_t index, bool* pVertGlyph);
   void LoadSubstFace();
   wchar_t GetUnicodeFromCharCode(uint32_t charcode) const;
 
@@ -99,7 +99,7 @@ class CPDF_CIDFont final : public CPDF_Font {
   // built on first use from the charset. Empty optional = not built yet; an
   // empty map = the face is not such a program.
   std::optional<std::map<uint16_t, uint32_t>> cff_cid_to_gid_;
-  int GlyphIndexFromCffCid(uint16_t cid);
+  uint32_t GlyphIndexFromCffCid(uint16_t cid);
   bool ansi_widths_fixed_ = false;
   bool adobe_courier_std_ = false;
   CIDSet charset_ = CIDSet::kUnknown;

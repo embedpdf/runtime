@@ -20,6 +20,7 @@
 #include "core/fpdfapi/parser/cpdf_name.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
+#include "core/fpdfdoc/cpdf_embed_metadata.h"
 #include "core/fpdfdoc/cpdf_measure.h"
 #include "core/fxcrt/fx_string_wrappers.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
@@ -1040,14 +1041,13 @@ EPDFAnnot_SetShapeCaption(FPDF_ANNOTATION annot,
   if (!IsShape(view.Get())) {
     return false;
   }
-  const auto* current = view.Get()->GetAnnotDict();
-  if (current->KeyExist("EMBD_Metadata") &&
-      !current->GetDictFor("EMBD_Metadata")) {
+  auto entry =
+      view.Get()->GetAnnotDict()->GetObjectFor(fpdfdoc::kEmbedMetadataKey);
+  if (entry && !ToDictionary(entry->GetDirect())) {
     return false;
   }
   auto dict = view.Get()->GetMutableAnnotDict();
-  CPDF_Measure::DetachIndirect(dict.Get(), "EMBD_Metadata");
-  auto metadata = dict->GetOrCreateDictFor("EMBD_Metadata");
+  auto metadata = fpdfdoc::GetOrCreateEmbedMetadata(dict.Get());
   if (!metadata->KeyExist("SchemaVersion")) {
     metadata->SetNewFor<CPDF_Number>("SchemaVersion", 1);
   }
@@ -1064,7 +1064,7 @@ EPDFAnnot_GetShapeCaption(FPDF_ANNOTATION annot,
   if (!IsShape(view.Get()) || !enabled || !has_center || !center) {
     return false;
   }
-  auto metadata = view.Get()->GetAnnotDict()->GetDictFor("EMBD_Metadata");
+  auto metadata = fpdfdoc::GetEmbedMetadata(view.Get()->GetAnnotDict());
   FS_POINTF value = {};
   bool present = metadata && metadata->KeyExist(kShapeCenter);
   if (present && !ReadPoint(metadata.Get(), kShapeCenter, &value)) {

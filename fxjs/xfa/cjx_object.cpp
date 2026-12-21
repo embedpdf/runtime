@@ -6,16 +6,15 @@
 
 #include "fxjs/xfa/cjx_object.h"
 
-#include <set>
 #include <tuple>
 #include <utility>
 
 #include "core/fxcrt/check.h"
 #include "core/fxcrt/check_op.h"
 #include "core/fxcrt/containers/contains.h"
-#include "core/fxcrt/containers/to_vector.h"
 #include "core/fxcrt/fx_extension.h"
 #include "core/fxcrt/fx_memory.h"
+#include "core/fxcrt/numerics/safe_conversions.h"
 #include "core/fxcrt/span.h"
 #include "core/fxcrt/xml/cfx_xmlelement.h"
 #include "core/fxcrt/xml/cfx_xmltext.h"
@@ -337,7 +336,8 @@ std::optional<bool> CJX_Object::TryBoolean(XFA_Attribute eAttr,
 }
 
 void CJX_Object::SetBoolean(XFA_Attribute eAttr, bool bValue, bool bNotify) {
-  CFX_XMLElement* elem = SetValue(eAttr, static_cast<int32_t>(bValue), bNotify);
+  CFX_XMLElement* elem =
+      SetValue(eAttr, pdfium::strict_cast<int32_t>(bValue), bNotify);
   if (elem) {
     elem->SetAttribute(WideString::FromASCII(XFA_AttributeToName(eAttr)),
                        bValue ? L"1" : L"0");
@@ -389,7 +389,8 @@ std::optional<XFA_AttributeValue> CJX_Object::TryEnum(XFA_Attribute eAttr,
 void CJX_Object::SetEnum(XFA_Attribute eAttr,
                          XFA_AttributeValue eValue,
                          bool bNotify) {
-  CFX_XMLElement* elem = SetValue(eAttr, static_cast<int32_t>(eValue), bNotify);
+  CFX_XMLElement* elem =
+      SetValue(eAttr, pdfium::strict_cast<int32_t>(eValue), bNotify);
   if (elem) {
     elem->SetAttribute(WideString::FromASCII(XFA_AttributeToName(eAttr)),
                        WideString::FromASCII(XFA_AttributeValueToName(eValue)));
@@ -589,10 +590,7 @@ void CJX_Object::SetContent(const WideString& wsContent,
           std::vector<WideString> wsSaveTextArray =
               fxcrt::Split(wsContent, L'\n');
           cppgc::Persistent<GCedVector<CXFA_Node>> value_nodes =
-              cppgc::MakeGarbageCollected<GCedVector<CXFA_Node>>(
-                  GetDocument()->GetHeap()->GetAllocationHandle());
-          value_nodes->storage = pdfium::ToVector<cppgc::Member<CXFA_Node>>(
-              pBind->GetNodeListForType(XFA_Element::DataValue));
+              pBind->GetNodeListForType(XFA_Element::DataValue);
 
           // Adusting node count might have side effects, do not trust that
           // we'll ever actually get there.
@@ -619,8 +617,7 @@ void CJX_Object::SetContent(const WideString& wsContent,
                 pBind->RemoveChildAndNotify(value_nodes->storage[i], true);
               }
             }
-            value_nodes->storage = pdfium::ToVector<cppgc::Member<CXFA_Node>>(
-                pBind->GetNodeListForType(XFA_Element::DataValue));
+            value_nodes = pBind->GetNodeListForType(XFA_Element::DataValue);
           }
           DCHECK_EQ(value_nodes->storage.size(), wsSaveTextArray.size());
           size_t i = 0;
@@ -629,7 +626,9 @@ void CJX_Object::SetContent(const WideString& wsContent,
                                                       wsSaveTextArray[i]);
             i++;
           }
-          for (auto* pArrayNode : pBind->GetBindItemsCopy()) {
+          cppgc::Persistent<GCedVector<CXFA_Node>> items_copy =
+              pBind->GetBindItemsCopy();
+          for (auto& pArrayNode : items_copy->storage) {
             if (pArrayNode != GetXFANode()) {
               pArrayNode->JSObject()->SetContent(wsContent, wsContent, bNotify,
                                                  bScriptModify, false);
@@ -657,7 +656,9 @@ void CJX_Object::SetContent(const WideString& wsContent,
       if (pBindNode && bSyncData) {
         pBindNode->JSObject()->SetContent(wsContent, wsXMLValue, bNotify,
                                           bScriptModify, false);
-        for (auto* pArrayNode : pBindNode->GetBindItemsCopy()) {
+        cppgc::Persistent<GCedVector<CXFA_Node>> items_copy =
+            pBindNode->GetBindItemsCopy();
+        for (auto& pArrayNode : items_copy->storage) {
           if (pArrayNode != GetXFANode()) {
             pArrayNode->JSObject()->SetContent(wsContent, wsContent, bNotify,
                                                true, false);
@@ -728,7 +729,9 @@ void CJX_Object::SetContent(const WideString& wsContent,
 
   SetAttributeValueImpl(wsContent, wsXMLValue, bNotify, bScriptModify);
   if (pBindNode && bSyncData) {
-    for (auto* pArrayNode : pBindNode->GetBindItemsCopy()) {
+    cppgc::Persistent<GCedVector<CXFA_Node>> items_copy =
+        pBindNode->GetBindItemsCopy();
+    for (auto& pArrayNode : items_copy->storage) {
       pArrayNode->JSObject()->SetContent(wsContent, wsContent, bNotify,
                                          bScriptModify, false);
     }
@@ -899,69 +902,63 @@ std::optional<CXFA_Measurement> CJX_Object::GetMapModuleMeasurement(
   return pModule->GetMeasurement(key);
 }
 
-std::optional<int32_t> CJX_Object::GetMapModuleValueFollowingChain(
-    uint32_t key) const {
-  std::set<const CXFA_Node*> visited;
-  for (const CXFA_Node* pNode = GetXFANode(); pNode;
-       pNode = pNode->GetTemplateNodeIfExists()) {
-    if (!visited.insert(pNode).second) {
-      break;
-    }
+namespace {
 
-    std::optional<int32_t> result = pNode->JSObject()->GetMapModuleValue(key);
+template <typename T, typename Getter>
+std::optional<T> GetMapModuleFollowingChain(const CXFA_Node* head,
+                                            Getter getter) {
+  // Use the standard fast/slow two-pointer cycle detection algorithm.
+  const CXFA_Node* node = head;
+  const CXFA_Node* fast = head;
+  const CXFA_Node* stop_node = nullptr;
+  while (node) {
+    std::optional<T> result = getter(node->JSObject());
     if (result.has_value()) {
       return result;
     }
-
-    if (pNode->GetPacketType() == XFA_PacketType::Datasets) {
-      break;
+    if (node->GetPacketType() == XFA_PacketType::Datasets) {
+      return std::nullopt;
     }
+    const CXFA_Node* next = node->GetTemplateNodeIfExists();
+    if (!next || next == stop_node) {
+      return std::nullopt;
+    }
+    if (!stop_node && fast) {
+      fast = fast->GetTemplateNodeIfExists();
+      if (fast) {
+        fast = fast->GetTemplateNodeIfExists();
+      }
+      if (next == fast) {
+        stop_node = next;
+      }
+    }
+    node = next;
   }
   return std::nullopt;
+}
+
+}  // namespace
+
+std::optional<int32_t> CJX_Object::GetMapModuleValueFollowingChain(
+    uint32_t key) const {
+  return GetMapModuleFollowingChain<int32_t>(
+      GetXFANode(),
+      [key](const CJX_Object* obj) { return obj->GetMapModuleValue(key); });
 }
 
 std::optional<WideString> CJX_Object::GetMapModuleStringFollowingChain(
     uint32_t key) const {
-  std::set<const CXFA_Node*> visited;
-  for (const CXFA_Node* pNode = GetXFANode(); pNode;
-       pNode = pNode->GetTemplateNodeIfExists()) {
-    if (!visited.insert(pNode).second) {
-      break;
-    }
-
-    std::optional<WideString> result =
-        pNode->JSObject()->GetMapModuleString(key);
-    if (result.has_value()) {
-      return result;
-    }
-
-    if (pNode->GetPacketType() == XFA_PacketType::Datasets) {
-      break;
-    }
-  }
-  return std::nullopt;
+  return GetMapModuleFollowingChain<WideString>(
+      GetXFANode(),
+      [key](const CJX_Object* obj) { return obj->GetMapModuleString(key); });
 }
 
 std::optional<CXFA_Measurement>
 CJX_Object::GetMapModuleMeasurementFollowingChain(uint32_t key) const {
-  std::set<const CXFA_Node*> visited;
-  for (const CXFA_Node* pNode = GetXFANode(); pNode;
-       pNode = pNode->GetTemplateNodeIfExists()) {
-    if (!visited.insert(pNode).second) {
-      break;
-    }
-
-    std::optional<CXFA_Measurement> result =
-        pNode->JSObject()->GetMapModuleMeasurement(key);
-    if (result.has_value()) {
-      return result;
-    }
-
-    if (pNode->GetPacketType() == XFA_PacketType::Datasets) {
-      break;
-    }
-  }
-  return std::nullopt;
+  return GetMapModuleFollowingChain<CXFA_Measurement>(
+      GetXFANode(), [key](const CJX_Object* obj) {
+        return obj->GetMapModuleMeasurement(key);
+      });
 }
 
 bool CJX_Object::HasMapModuleKey(uint32_t key) const {
@@ -1360,21 +1357,18 @@ void CJX_Object::ScriptSomDefaultValue(v8::Isolate* pIsolate,
     WideString wsFormatValue = wsNewValue;
     CXFA_Node* pContainerNode = nullptr;
     if (GetXFANode()->GetPacketType() == XFA_PacketType::Datasets) {
-      WideString wsPicture;
-      for (auto* pFormNode : GetXFANode()->GetBindItemsCopy()) {
+      cppgc::Persistent<GCedVector<CXFA_Node>> items_copy =
+          GetXFANode()->GetBindItemsCopy();
+      for (auto& pFormNode : items_copy->storage) {
         if (!pFormNode || pFormNode->HasRemovedChildren()) {
           continue;
         }
-
         pContainerNode = pFormNode->GetContainerNode();
-        if (pContainerNode) {
-          wsPicture =
-              pContainerNode->GetPictureContent(XFA_ValuePicture::kDataBind);
-        }
-        if (!wsPicture.IsEmpty()) {
+        if (pContainerNode &&
+            !pContainerNode->GetPictureContent(XFA_ValuePicture::kDataBind)
+                 .IsEmpty()) {
           break;
         }
-
         pContainerNode = nullptr;
       }
     } else if (GetXFANode()->GetPacketType() == XFA_PacketType::Form) {
@@ -1394,7 +1388,7 @@ void CJX_Object::ScriptSomDefaultValue(v8::Isolate* pIsolate,
       eType != XFA_Element::SubmitUrl) {
     *pValue = fxv8::NewNullHelper(pIsolate);
   } else if (eType == XFA_Element::Integer) {
-    *pValue = fxv8::NewNumberHelper(pIsolate, FXSYS_wtoi(content.c_str()));
+    *pValue = fxv8::NewNumberHelper(pIsolate, content.GetInteger());
   } else if (eType == XFA_Element::Float || eType == XFA_Element::Decimal) {
     CFGAS_Decimal decimal(content.AsStringView());
     *pValue = fxv8::NewNumberHelper(pIsolate, decimal.ToFloat());

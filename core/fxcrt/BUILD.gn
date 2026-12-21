@@ -49,11 +49,11 @@ source_set("fxcrt") {
     "cfx_read_only_span_stream.h",
     "cfx_seekablestreamproxy.cpp",
     "cfx_seekablestreamproxy.h",
-    "cfx_shared_bytes.h",
     "cfx_timer.cpp",
     "cfx_timer.h",
     "check.h",
     "check_op.h",
+    "code_point_view.cpp",
     "code_point_view.h",
     "compiler_specific.h",
     "component_export.h",
@@ -201,7 +201,6 @@ source_set("fxcrt") {
     sources += [
       "cfx_fileaccess_windows.cpp",
       "cfx_fileaccess_windows.h",
-      "code_point_view.cpp",
       "fx_folder_windows.cpp",
       "win/scoped_select_object.h",
       "win/win_util.cc",
@@ -326,6 +325,9 @@ pdfium_unittest_source_set("unittests") {
     deps += [ "../fpdfapi/parser" ]
   }
   if (is_posix) {
-    sources += [ "mapped_data_bytes_unittest.cpp" ]
+    sources += [
+      "epdf_folder_unittest.cpp",
+      "mapped_data_bytes_unittest.cpp",
+    ]
   }
 }
