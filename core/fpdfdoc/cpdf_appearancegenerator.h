@@ -60,6 +60,13 @@ class CPDF_AppearanceGenerator {
   static void GenerateBoxFormAP(CPDF_Document* doc,
                                 CPDF_Dictionary* annot_dict);
 
+  // Gives a widget whose normal appearance is one stream (no states) without
+  // /Resources, and that names no resource, as the box an older runtime drew
+  // is, a new stream with the same drawing and an empty /Resources. The old
+  // stream is left as it is: another widget may show it. Writes nothing for
+  // any other widget.
+  static void GiveBoxResources(CPDF_Document* doc, uint32_t widget_objnum);
+
   // A check box's Off and on appearances: the box, and when on, the symbol
   // its /MK /CA names (a check by default) in its /DA colour (black by
   // default).

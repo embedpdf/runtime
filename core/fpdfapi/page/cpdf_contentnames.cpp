@@ -16,8 +16,7 @@
 namespace {
 
 // The type of resource `op` looks a name operand up in; null for an
-// operator that looks none up (or one, like BDC, of a type no page object
-// pruning covers).
+// operator that looks none up.
 const char* ResourceTypeOf(ByteStringView op) {
   if (op == "Tf") {
     return "Font";
@@ -36,6 +35,9 @@ const char* ResourceTypeOf(ByteStringView op) {
   }
   if (op == "sh") {
     return "Shading";
+  }
+  if (op == "BDC" || op == "DP") {
+    return "Properties";
   }
   return nullptr;
 }
@@ -79,9 +81,16 @@ ResourceNamesByType GetResourceNamesInContent(
         } else if (const char* type = ResourceTypeOf(op);
                    type && !operands.empty()) {
           // Tf names the font before its size; scn names the pattern after
-          // the colour of an uncoloured one.
-          names[type].insert(op == "scn" || op == "SCN" ? operands.back()
-                                                        : operands.front());
+          // the colour of an uncoloured one; BDC and DP name a property list
+          // after the tag, unless they hold one inline.
+          if (op == "BDC" || op == "DP") {
+            if (operands.size() > 1) {
+              names[type].insert(operands.back());
+            }
+          } else {
+            names[type].insert(op == "scn" || op == "SCN" ? operands.back()
+                                                          : operands.front());
+          }
         }
         operands.clear();
         break;

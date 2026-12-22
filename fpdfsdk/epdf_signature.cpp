@@ -40,6 +40,7 @@
 #include "core/fpdfapi/parser/cpdf_string.h"
 #include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "core/fpdfapi/render/cpdf_docrenderdata.h"
+#include "core/fpdfdoc/cpdf_appearancegenerator.h"
 #include "core/fpdfdoc/cpdf_formcontrol.h"
 #include "core/fpdfdoc/cpdf_formfield.h"
 #include "core/fpdfdoc/cpdf_interactiveform.h"
@@ -2394,6 +2395,13 @@ EPDFSig_Prepare(FPDF_DOCUMENT candidate,
   }
   if (fieldmdp_action != EPDF_SIG_FIELD_ACTION_NONE) {
     LockFields(doc, fieldmdp_action, fieldmdp_fields, field_objnum);
+  }
+  // Acrobat fails to check a signature whose field shows a box without
+  // /Resources, as an older runtime drew it ("Expected a dict object"). A
+  // document timestamp, which may follow under any permission, changes
+  // nothing beyond its value.
+  if (!timestamp) {
+    CPDF_AppearanceGenerator::GiveBoxResources(doc, record.widget_objnum);
   }
   if (certification != 0) {
     RetainPtr<CPDF_Dictionary> perms = root->GetOrCreateDictFor("Perms");

@@ -25,6 +25,7 @@
 #include "constants/form_fields.h"
 #include "constants/form_flags.h"
 #include "core/fpdfapi/font/cpdf_font.h"
+#include "core/fpdfapi/page/cpdf_contentnames.h"
 #include "core/fpdfapi/page/cpdf_docpagedata.h"
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
@@ -33,6 +34,7 @@
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
+#include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "core/fpdfdoc/cpdf_annot_rotation.h"
 #include "core/fpdfdoc/cpdf_annotfontmap.h"
@@ -1173,6 +1175,9 @@ void WriteCheckSymbol(fxcrt::ostringstream& stream,
 }
 
 // The dictionary of a form XObject that draws in `bbox`, placed by `matrix`.
+// It always holds /Resources, an empty one when the drawing names nothing:
+// Acrobat's signature check fails with "Expected a dict object" on a signed
+// field whose appearance has none, and ISO 32000 strongly recommends one.
 RetainPtr<CPDF_Dictionary> NewFormXObjectDict(
     const CFX_FloatRect& bbox,
     const CFX_Matrix& matrix,
@@ -1183,9 +1188,9 @@ RetainPtr<CPDF_Dictionary> NewFormXObjectDict(
   stream_dict->SetNewFor<CPDF_Name>("Subtype", "Form");
   stream_dict->SetMatrixFor("Matrix", matrix);
   stream_dict->SetRectFor("BBox", bbox);
-  if (resources) {
-    stream_dict->SetFor("Resources", std::move(resources));
-  }
+  stream_dict->SetFor("Resources", resources
+                                       ? std::move(resources)
+                                       : pdfium::MakeRetain<CPDF_Dictionary>());
   return stream_dict;
 }
 
@@ -1599,6 +1604,34 @@ void CPDF_AppearanceGenerator::GenerateBoxFormAP(CPDF_Document* doc,
   const uint32_t normal_obj_num =
       CreateFormXObjectStream(doc, content, dims.bbox, dims.matrix);
   NameNormalAppearance(doc, annot_dict, {{ByteString(), normal_obj_num}});
+}
+
+// static
+void CPDF_AppearanceGenerator::GiveBoxResources(CPDF_Document* doc,
+                                                uint32_t widget_objnum) {
+  RetainPtr<const CPDF_Dictionary> widget =
+      ToDictionary(doc->GetOrParseIndirectObject(widget_objnum));
+  RetainPtr<const CPDF_Dictionary> ap =
+      widget ? widget->GetDictFor(pdfium::annotation::kAP) : nullptr;
+  RetainPtr<const CPDF_Stream> box = ap ? ap->GetStreamFor("N") : nullptr;
+  if (!box || box->GetDict()->GetDictFor("Resources")) {
+    return;
+  }
+  // A drawing that names a resource finds it in its page's: an empty
+  // dictionary of its own would hide it there.
+  auto content = pdfium::MakeRetain<CPDF_StreamAcc>(box);
+  content->LoadAllDataFiltered();
+  if (!GetResourceNamesInContent(doc, content->GetSpan(), nullptr, nullptr)
+           .empty()) {
+    return;
+  }
+
+  RetainPtr<CPDF_Stream> stream = ToStream(box->CloneForHolder(doc));
+  stream->GetMutableDict()->SetNewFor<CPDF_Dictionary>("Resources");
+  const uint32_t normal_obj_num = doc->AddIndirectObject(std::move(stream));
+  NameNormalAppearance(
+      doc, ToDictionary(doc->GetMutableIndirectObject(widget_objnum)).Get(),
+      {{ByteString(), normal_obj_num}});
 }
 
 // static

@@ -651,7 +651,12 @@ typedef struct EPDF_SIG_PREPARE {
 // inherited flags (what Acrobat writes, a permitted change in the signing
 // revision); a
 // certification points /Root /Perms /DocMDP at /V; /AcroForm /SigFlags gains
-// SignaturesExist | AppendOnly. Returns the /V object number.
+// SignaturesExist | AppendOnly. A signed widget whose normal appearance is
+// one stream without /Resources that names no resource (a box an older
+// runtime drew; Acrobat fails to check such a signature) gets a new stream
+// with the same drawing and an empty /Resources. The old stream is left as
+// it is. A document timestamp leaves its widget alone. Returns the /V object
+// number.
 FPDF_EXPORT uint32_t FPDF_CALLCONV
 EPDFSig_Prepare(FPDF_DOCUMENT candidate,
                 uint32_t field_objnum,
