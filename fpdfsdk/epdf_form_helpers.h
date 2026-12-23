@@ -51,7 +51,8 @@ uint32_t PageObjNumForWidget(
 // copied up for writing (on a layer, into the open transaction), a direct one
 // inside the catalog is written through a writable catalog. When the document
 // has none, a new one when |create_if_missing| (and |out_created| is set),
-// else null. Never writes through a frozen base object.
+// else null. Null too, and nothing copied, when the catalog holds something
+// else there. Never writes through a frozen base object.
 RetainPtr<CPDF_Dictionary> GetMutableAcroForm(CPDF_Document* doc,
                                               bool create_if_missing,
                                               bool* out_created);

@@ -966,6 +966,105 @@ TEST_F(EPDFSignatureEmbedderTest, CertifyThenRefuseSecondCertification) {
   EXPECT_NE(0u, EPDFSig_Prepare(signed_doc.get(), second, &again));
 }
 
+// After a certification that allows signing, a seal and a document timestamp
+// each go in a field that is one object with its widget. A reader that looks
+// for the signature on the annotation in the page's /Annots finds it there, and
+// each revision adds that one annotation.
+TEST_F(EPDFSignatureEmbedderTest, ASealAndATimestampAreOneObjectEach) {
+  ASSERT_TRUE(OpenDocument("text_form.pdf"));
+  ScopedFPDFPage page(FPDF_LoadPage(document(), 0));
+  ASSERT_TRUE(page);
+  const uint32_t first = CreateSignatureField(document(), page.get(), L"cert");
+  ASSERT_NE(0u, first);
+  page.reset();
+
+  EPDF_SIG_PREPARE opts = {};
+  opts.subfilter = EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED;
+  opts.digest = EPDF_DIGEST_SHA256;
+  opts.contents_size = 2048;
+  opts.docmdp_permission = 2;
+  Sealed sealed;
+  ASSERT_TRUE(SignField(document(), first, opts, &sealed));
+
+  struct Case {
+    const wchar_t* name;
+    int subfilter;
+    int kind;
+  };
+  static constexpr Case kCases[] = {
+      {L"Seal", EPDF_SIG_SUBFILTER_ETSI_CADES_DETACHED,
+       EPDF_SIG_KIND_SIGNATURE},
+      {L"Stamp", EPDF_SIG_SUBFILTER_ETSI_RFC3161, EPDF_SIG_KIND_DOC_TIMESTAMP},
+  };
+  int revisions = 2;
+  for (const Case& c : kCases) {
+    SCOPED_TRACE(testing::Message() << "subfilter " << c.subfilter);
+    const std::vector<unsigned char> before = sealed.bytes;
+    embedpdf_test::ScopedTestDocument doc(embedpdf_test::LoadMemDocumentForTest(
+        before.data(), before.size(), nullptr));
+    ASSERT_TRUE(doc);
+    uint32_t field = 0;
+    {
+      ScopedFPDFAnnotation widget(
+          EPDFPage_CreateAnnotRaw(doc.get(), 0, FPDF_ANNOT_WIDGET, 0));
+      ASSERT_TRUE(widget);
+      const FS_RECTF nowhere = {0, 0, 0, 0};
+      ASSERT_TRUE(FPDFAnnot_SetRect(widget.get(), &nowhere));
+      field = EPDFAnnot_GetObjectNumber(widget.get());
+    }
+    ASSERT_TRUE(EPDFForm_CreateMergedField(
+        doc.get(), EPDF_FORMFIELD_FAMILY_SIGNATURE,
+        GetFPDFWideString(c.name).get(), field, nullptr));
+    opts.docmdp_permission = 0;
+    opts.subfilter = c.subfilter;
+    ASSERT_TRUE(SignField(doc.get(), field, opts, &sealed));
+
+    embedpdf_test::ScopedTestDocument signed_doc(
+        embedpdf_test::LoadMemDocumentForTest(sealed.bytes.data(),
+                                              sealed.bytes.size(), nullptr));
+    ASSERT_TRUE(signed_doc);
+    EXPECT_EQ(++revisions, EPDFDoc_GetRevisionCount(signed_doc.get()));
+    EPDF_SIGNATURE_MODEL model = EPDFSig_LoadModel(signed_doc.get());
+    ASSERT_TRUE(model);
+    const int index = EPDFSig_GetIndexByFieldObjNum(model, field);
+    ASSERT_NE(-1, index);
+    EXPECT_TRUE(EPDFSig_IsSigned(model, index));
+    EXPECT_EQ(c.kind, EPDFSig_GetKind(model, index));
+    EXPECT_EQ(EPDF_SIG_COVERAGE_WHOLE_REVISION,
+              EPDFSig_GetCoverage(model, index));
+    EXPECT_EQ(field, EPDFSig_GetWidgetObjNum(model, index));
+    EXPECT_NE(0u, EPDFSig_GetWidgetPageObjNum(model, index));
+    EPDFSig_CloseModel(model);
+
+    // The object in /Annots holds the signature itself, and no object of the
+    // revision is a widget beside it.
+    unsigned long long end = 0;
+    ASSERT_TRUE(
+        EPDFDoc_GetRevision(signed_doc.get(), revisions - 2, &end, nullptr));
+    ScopedFPDFDocument earlier(EPDFDoc_OpenRevision(signed_doc.get(), end));
+    ASSERT_TRUE(earlier);
+    EPDF_OBJECT_DIFF diff =
+        EPDFDoc_CompareRevisions(earlier.get(), signed_doc.get());
+    ASSERT_TRUE(diff);
+    const std::vector<DiffRow> rows = ReadDiffRows(diff);
+    int widgets = 0;
+    for (size_t i = 0; i < rows.size(); ++i) {
+      const std::string value =
+          ReadDiffValue(diff, static_cast<int>(i), EPDF_DIFF_NEW);
+      if (value.find("/Subtype /Widget") == std::string::npos) {
+        continue;
+      }
+      ++widgets;
+      EXPECT_EQ(EPDF_DIFF_ADDED, rows[i].change);
+      EXPECT_EQ(static_cast<int>(i), FindRow(rows, field));
+      EXPECT_NE(std::string::npos, value.find("/V "));
+      EXPECT_EQ(std::string::npos, value.find("/Kids"));
+    }
+    EXPECT_EQ(1, widgets);
+    EPDFObjectDiff_Close(diff);
+  }
+}
+
 // A signed revision holds a picture twice: as the signer's mark and as an
 // image field's icon. Placing the same picture again afterwards, in a
 // signature widget and in an image field the signed revision already had,

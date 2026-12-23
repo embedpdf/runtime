@@ -13,11 +13,27 @@
 
 namespace epdf {
 
+bool CanWriteArrayMember(CPDF_Document* doc,
+                         const CPDF_Dictionary* dict,
+                         ByteStringView key) {
+  if (!doc || !dict) {
+    return false;
+  }
+  RetainPtr<const CPDF_Object> entry = dict->GetObjectFor(key);
+  if (!entry) {
+    return true;
+  }
+  if (const CPDF_Reference* ref = entry->AsReference()) {
+    entry = doc->GetOrParseIndirectObject(ref->GetRefObjNum());
+  }
+  return entry && entry->IsArray();
+}
+
 RetainPtr<CPDF_Array> GetMutableArrayMember(CPDF_Document* doc,
                                             CPDF_Dictionary* dict,
                                             ByteStringView key,
                                             bool create_if_missing) {
-  if (!doc || !dict) {
+  if (!CanWriteArrayMember(doc, dict, key)) {
     return nullptr;
   }
   RetainPtr<const CPDF_Object> entry = dict->GetObjectFor(key);

@@ -548,6 +548,43 @@ TEST_F(EPDFObjectNumberEmbedderTest, FieldAndWidgetTakeTheChosenNumbers) {
   EXPECT_EQ(2, CountFields(doc.get()));
 }
 
+// A merged field takes the number chosen for its widget: it is one object, and
+// only the parents created on the way take numbers of their own. It survives a
+// save and reopen.
+TEST_F(EPDFObjectNumberEmbedderTest, AMergedFieldTakesItsWidgetsNumber) {
+  std::string artifact;
+  {
+    ScopedFPDFDocument doc = OpenLayer();
+    ASSERT_TRUE(doc);
+    ASSERT_TRUE(EPDFLayer_BeginTransaction(doc.get()));
+    ASSERT_TRUE(CreateWidget(doc.get(), 1, 11));
+    ASSERT_TRUE(EPDFForm_CreateMergedField(
+        doc.get(), EPDF_FORMFIELD_FAMILY_SIGNATURE,
+        GetFPDFWideString(L"signers.buyer").get(), 11, nullptr));
+    ASSERT_TRUE(EPDFLayer_CommitTransaction(doc.get()));
+    EXPECT_THAT(WidgetsOf(doc.get(), 11), ElementsAre(11u));
+    EXPECT_THAT(Annots(doc.get(), 1), ElementsAre(11u));
+    EXPECT_EQ(kRaised + 1, ReferenceIn(doc.get(), 11, "Parent"));
+    artifact = SaveArtifact(doc.get());
+  }
+
+  ScopedFPDFDocument reopened = OpenArtifact(&artifact);
+  ASSERT_TRUE(reopened);
+  EXPECT_EQ(2, CountFields(reopened.get()));
+  EXPECT_THAT(WidgetsOf(reopened.get(), 11), ElementsAre(11u));
+  EXPECT_THAT(Annots(reopened.get(), 1), ElementsAre(11u));
+
+  // A second widget splits it, at the numbers the caller names.
+  ASSERT_TRUE(EPDFLayer_RaiseLastObjectNumber(reopened.get(), 50));
+  ASSERT_TRUE(EPDFLayer_BeginTransaction(reopened.get()));
+  ASSERT_TRUE(CreateWidget(reopened.get(), 0, 49));
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(reopened.get(), 11, 49, nullptr, nullptr, 50));
+  ASSERT_TRUE(EPDFLayer_CommitTransaction(reopened.get()));
+  EXPECT_THAT(WidgetsOf(reopened.get(), 11), ElementsAre(50u, 49u));
+  EXPECT_THAT(Annots(reopened.get(), 1), ElementsAre(50u));
+}
+
 // Attaching a second widget to a merged field splits it: the field keeps its
 // number and its widget half moves to the chosen split number, naming its
 // page.
