@@ -610,7 +610,8 @@ EPDFForm_Repair(FPDF_DOCUMENT document,
 // EPDFAnnot_SetBorderStyle, EPDFAnnot_SetDefaultAppearance, ...). The forms
 // API below only does the field-tree side: create a logical (unplaced)
 // field, ADOPT an existing widget annotation as one of its views, detach
-// it again, and configure field-plane properties. An unattached widget is
+// it again, create a field that IS an existing widget annotation (a merged
+// field), and configure field-plane properties. An unattached widget is
 // an ordinary, inert annotation - adoption is what turns it into a form
 // control (and what bakes its family-correct appearance stream).
 //
@@ -644,6 +645,32 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
                      uint32_t field_objnum);
 
 // Experimental EmbedPDF Extension API.
+// Create a form field that is one object with its only widget: a MERGED field,
+// the shape ISO 32000-2, 12.5.6.19 allows a field with a single widget. (With
+// EPDFForm_CreateField() and EPDFForm_AttachWidget() the two are objects of
+// their own.)
+//
+//   family, full_name - as EPDFForm_CreateField().
+//   widget_objnum - an unattached widget annotation (no /Parent, not a merged
+//               field). It becomes the field and keeps its object number,
+//               its place on its page and its entries.
+//   on_state  - as EPDFForm_AttachWidget(): the checked appearance state of a
+//               checkbox or radio button, NULL for other families.
+//
+// The widget gets the print flag when it has no /F, and its family's
+// appearance stream, as EPDFForm_AttachWidget() gives them.
+//
+// EPDFForm_AttachWidget() splits the field when it gets a second widget. Its
+// own widget can't be detached: EPDFForm_DeleteField() unlinks the field, and
+// the annotation is then deleted from its page through the annotation APIs.
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
+                           int family,
+                           FPDF_WIDESTRING full_name,
+                           uint32_t widget_objnum,
+                           FPDF_BYTESTRING on_state);
+
+// Experimental EmbedPDF Extension API.
 // Adopt an existing widget annotation as a view of |field_objnum|.
 //
 // The widget must be an unattached widget annotation (no /Parent, not a
@@ -651,10 +678,10 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
 // checked appearance state and must be non-empty; for other families pass
 // NULL. Adoption wires /Parent + /Kids, seeds toggle /AP states and /AS,
 // and bakes the family-correct appearance stream (a signature field's: its
-// box, EPDFAnnot_GenerateFormFieldAP()). Adopting into a legacy
-// MERGED field first splits it (the field keeps its object number; the
-// previously merged widget becomes a new kid annotation, whose /P names its
-// page - widget identity changes, field identity never does). |split_objnum| is
+// box, EPDFAnnot_GenerateFormFieldAP()). Adopting into a MERGED field
+// (EPDFForm_CreateMergedField()) first splits it: the field keeps its object
+// number, and its widget becomes a new kid annotation, whose /P names its
+// page - widget identity changes, field identity never does. |split_objnum| is
 // the object number that new kid gets, or 0 for the next free one; it is used
 // only when the field is merged. A number other than 0 needs a layer
 // transaction and must be free (EPDFLayer_RaiseLastObjectNumber()).

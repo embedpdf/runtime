@@ -2192,10 +2192,10 @@ constexpr uint32_t kFamilyDefiningFlags =
     pdfium::form_flags::kButtonRadio | pdfium::form_flags::kButtonPushbutton |
     pdfium::form_flags::kChoiceCombo;
 
-// Widget-plane keys that move to the new kid when a legacy merged field is
-// split by EPDFForm_AttachWidget. Field-plane keys (/FT /T /Ff /V /DV /Opt
-// /MaxLen /TU /TM /DA /Q) stay on the field dictionary; /AA is split by
-// event (SplitAdditionalActions).
+// Widget-plane keys that move to the new kid when a merged field is split by
+// EPDFForm_AttachWidget. Field-plane keys (/FT /T /Ff /V /DV /Opt /MaxLen /TU
+// /TM /DA /Q) stay on the field dictionary; /AA is split by event
+// (SplitAdditionalActions).
 constexpr const char* kWidgetPlaneKeys[] = {
     "Type", "Subtype", "Rect", "AP", "AS", "MK", "BS",           "Border", "F",
     "P",    "H",       "OC",   "CA", "NM", "M",  "StructParent", "A",
@@ -2533,63 +2533,58 @@ RetainPtr<CPDF_Array> OwnToggleValuesList(
   return own;
 }
 
-}  // namespace
-
-FPDF_EXPORT uint32_t FPDF_CALLCONV
-EPDFForm_CreateField(FPDF_DOCUMENT document,
-                     int family,
-                     FPDF_WIDESTRING full_name,
-                     uint32_t field_objnum) {
-  ScopedFPDFDocumentView document_view(document);
-  CPDF_Document* doc = document_view.Get();
-  AuthorFamily author;
-  if (!doc || !doc->GetRoot() || !AuthorFamilyFromCode(family, &author)) {
-    return 0;
-  }
-  // Checked before anything is written: a refused number changes nothing.
-  if (field_objnum && !doc->CanAddIndirectObjectAt(field_objnum)) {
-    return 0;
-  }
-  const WideString name =
-      full_name ? WideStringFromFPDFWideString(full_name) : WideString();
-  const std::vector<WideString> segments = SplitFqnSegments(name);
-  if (segments.empty()) {
-    return 0;
-  }
-
-  // ---- Plan (const reads only): walk existing nodes, find conflicts. ----
-  // existing_path[i] holds the object number of the node matching
-  // segments[i], for the leading run of segments that already exist.
+// Where a new field goes in the tree: the segments of its name, and the
+// object numbers of the nodes the leading ones already have, root first.
+struct NewFieldPlace {
+  std::vector<WideString> segments;
   std::vector<uint32_t> existing_path;
-  {
-    RetainPtr<const CPDF_Dictionary> acro_form =
-        doc->GetRoot()->GetDictFor("AcroForm");
-    RetainPtr<const CPDF_Array> entries =
-        acro_form ? acro_form->GetArrayFor("Fields") : nullptr;
-    const CPDF_Array* level = entries.Get();
-    RetainPtr<const CPDF_Array> keep_alive = entries;
-    for (size_t i = 0; i < segments.size(); ++i) {
-      RetainPtr<const CPDF_Dictionary> found =
-          FindChildFieldByName(doc, level, segments[i]);
-      if (!found) {
-        break;
-      }
-      if (i + 1 == segments.size()) {
-        return 0;  // sibling name collision at the terminal level
-      }
-      if (found->KeyExist(pdfium::form_fields::kFT)) {
-        return 0;  // cannot nest under a terminal field
-      }
-      if (found->GetObjNum() == 0) {
-        return 0;  // direct-object intermediate: not authorable
-      }
-      existing_path.push_back(found->GetObjNum());
-      keep_alive = found->GetArrayFor(pdfium::form_fields::kKids);
-      level = keep_alive.Get();
-    }
-  }
+};
 
-  // ---- Apply. ----
+// Finds the place |full_name| gives a new field. Reads only; nullopt when the
+// name is empty or taken, or a node on the way can't have children.
+std::optional<NewFieldPlace> PlanNewField(CPDF_Document* doc,
+                                          FPDF_WIDESTRING full_name) {
+  NewFieldPlace place;
+  place.segments = SplitFqnSegments(
+      full_name ? WideStringFromFPDFWideString(full_name) : WideString());
+  if (place.segments.empty()) {
+    return std::nullopt;
+  }
+  RetainPtr<const CPDF_Dictionary> acro_form =
+      doc->GetRoot()->GetDictFor("AcroForm");
+  RetainPtr<const CPDF_Array> level =
+      acro_form ? acro_form->GetArrayFor("Fields") : nullptr;
+  for (size_t i = 0; i < place.segments.size(); ++i) {
+    RetainPtr<const CPDF_Dictionary> found =
+        FindChildFieldByName(doc, level.Get(), place.segments[i]);
+    if (!found) {
+      break;
+    }
+    if (i + 1 == place.segments.size()) {
+      return std::nullopt;  // sibling name collision at the terminal level
+    }
+    if (found->KeyExist(pdfium::form_fields::kFT)) {
+      return std::nullopt;  // cannot nest under a terminal field
+    }
+    if (found->GetObjNum() == 0) {
+      return std::nullopt;  // direct-object intermediate: not authorable
+    }
+    place.existing_path.push_back(found->GetObjNum());
+    level = found->GetArrayFor(pdfium::form_fields::kKids);
+  }
+  return place;
+}
+
+// Writes a new field of |author|'s family at |place|, with the parents the
+// tree lacks. The field is |widget| when given (a merged field), else a new
+// dictionary at |field_objnum|, or at the next free number when that is 0.
+// Returns its object number, or 0 on failure.
+uint32_t LinkNewField(CPDF_Document* doc,
+                      const NewFieldPlace& place,
+                      const AuthorFamily& author,
+                      RetainPtr<CPDF_Dictionary> widget,
+                      uint32_t field_objnum) {
+  const std::vector<WideString>& segments = place.segments;
   bool created = false;
   RetainPtr<CPDF_Dictionary> acro_form =
       GetMutableAcroForm(doc, /*create_if_missing=*/true, &created);
@@ -2600,7 +2595,7 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
   RetainPtr<CPDF_Array> parent_array = epdf::GetMutableArrayMember(
       doc, acro_form.Get(), "Fields", /*create_if_missing=*/true);
   RetainPtr<CPDF_Dictionary> parent_field;  // null at the root level
-  for (uint32_t objnum : existing_path) {
+  for (uint32_t objnum : place.existing_path) {
     parent_field = ToDictionary(doc->GetMutableIndirectObject(objnum));
     if (!parent_field) {
       return 0;
@@ -2613,13 +2608,18 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
     return 0;
   }
 
-  for (size_t i = existing_path.size(); i < segments.size(); ++i) {
+  for (size_t i = place.existing_path.size(); i < segments.size(); ++i) {
     const bool terminal = i + 1 == segments.size();
-    // Only the field itself takes the caller's number; the parent nodes
-    // created on the way get the next free ones.
-    auto node = terminal && field_objnum
-                    ? doc->NewIndirectAt<CPDF_Dictionary>(field_objnum)
-                    : doc->NewIndirect<CPDF_Dictionary>();
+    // Only the field itself is the caller's widget or takes the caller's
+    // number; the parent nodes created on the way get the next free ones.
+    RetainPtr<CPDF_Dictionary> node;
+    if (terminal && widget) {
+      node = widget;
+    } else if (terminal && field_objnum) {
+      node = doc->NewIndirectAt<CPDF_Dictionary>(field_objnum);
+    } else {
+      node = doc->NewIndirect<CPDF_Dictionary>();
+    }
     if (!node) {
       return 0;
     }
@@ -2654,6 +2654,95 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
     }
   }
   return 0;
+}
+
+// An unattached widget annotation: no field's kid, and no field itself.
+bool IsUnattachedWidget(CPDF_Document* doc, uint32_t widget_objnum) {
+  RetainPtr<const CPDF_Dictionary> widget =
+      ToDictionary(doc->GetOrParseIndirectObject(widget_objnum));
+  return widget && widget->GetNameFor("Subtype") == "Widget" &&
+         !widget->KeyExist(pdfium::form_fields::kParent) &&
+         !widget->KeyExist(pdfium::form_fields::kFT);
+}
+
+// What a widget gets once it belongs to a field: the print flag when it has no
+// flags, a toggle's states, and its family's drawing.
+void FinishNewWidget(CPDF_Document* doc,
+                     CPDF_Dictionary* widget,
+                     int family,
+                     bool toggle,
+                     const ByteString& on_state) {
+  // A widget without /F has no Print flag: viewers show it and printers
+  // drop it. A freshly authored widget prints, as Acrobat's do (/F 4).
+  if (!widget->KeyExist("F")) {
+    widget->SetNewFor<CPDF_Number>(
+        "F", static_cast<int>(pdfium::annotation_flags::kPrint));
+  }
+  if (!toggle) {
+    BakeWidgetAppearance(doc, widget, family, ByteString());
+    return;
+  }
+  widget->SetNewFor<CPDF_Name>("AS", kOffState);
+  BakeWidgetAppearance(doc, widget, family, on_state);
+  // The generator may key the "on" stream off a default; make sure the
+  // requested state name is addressable even when generation bailed.
+  NormalizeToggleOnState(widget, on_state);
+}
+
+}  // namespace
+
+FPDF_EXPORT uint32_t FPDF_CALLCONV
+EPDFForm_CreateField(FPDF_DOCUMENT document,
+                     int family,
+                     FPDF_WIDESTRING full_name,
+                     uint32_t field_objnum) {
+  ScopedFPDFDocumentView document_view(document);
+  CPDF_Document* doc = document_view.Get();
+  AuthorFamily author;
+  if (!doc || !doc->GetRoot() || !AuthorFamilyFromCode(family, &author)) {
+    return 0;
+  }
+  // Checked before anything is written: a refused number changes nothing.
+  if (field_objnum && !doc->CanAddIndirectObjectAt(field_objnum)) {
+    return 0;
+  }
+  const std::optional<NewFieldPlace> place = PlanNewField(doc, full_name);
+  if (!place) {
+    return 0;
+  }
+  return LinkNewField(doc, *place, author, nullptr, field_objnum);
+}
+
+FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
+EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
+                           int family,
+                           FPDF_WIDESTRING full_name,
+                           uint32_t widget_objnum,
+                           FPDF_BYTESTRING on_state) {
+  ScopedFPDFDocumentView document_view(document);
+  CPDF_Document* doc = document_view.Get();
+  AuthorFamily author;
+  if (!doc || !doc->GetRoot() || !AuthorFamilyFromCode(family, &author) ||
+      !IsUnattachedWidget(doc, widget_objnum)) {
+    return false;
+  }
+  const ByteString state(on_state ? on_state : "");
+  if (author.toggle && (state.IsEmpty() || state == kOffState)) {
+    return false;  // toggles need a real on-state name
+  }
+  const std::optional<NewFieldPlace> place = PlanNewField(doc, full_name);
+  if (!place) {
+    return false;
+  }
+
+  // ---- Apply. ----
+  RetainPtr<CPDF_Dictionary> widget =
+      ToDictionary(doc->GetMutableIndirectObject(widget_objnum));
+  if (!widget || !LinkNewField(doc, *place, author, widget, 0)) {
+    return false;
+  }
+  FinishNewWidget(doc, widget.Get(), family, author.toggle, state);
+  return true;
 }
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
@@ -2702,12 +2791,8 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
     return false;
   }
 
-  RetainPtr<const CPDF_Dictionary> widget =
-      ToDictionary(doc->GetOrParseIndirectObject(widget_objnum));
-  if (!widget || widget->GetNameFor("Subtype") != "Widget" ||
-      widget->KeyExist(pdfium::form_fields::kParent) ||
-      widget->KeyExist(pdfium::form_fields::kFT)) {
-    return false;  // must be an unattached, non-merged widget annotation
+  if (!IsUnattachedWidget(doc, widget_objnum)) {
+    return false;
   }
   // A merged field splits below: the number its widget half moves to must be
   // free before anything is written.
@@ -2723,9 +2808,9 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
     return false;
   }
 
-  // Legacy merged field: split it first. The field keeps its object number;
-  // the previously merged widget half moves into a new kid annotation, at
-  // |split_objnum| when the caller names one.
+  // A merged field: split it first. The field keeps its object number; its
+  // widget half moves into a new kid annotation, at |split_objnum| when the
+  // caller names one.
   if (mutable_field->GetNameFor("Subtype") == "Widget") {
     const uint32_t page_objnum = FindPageContainingAnnot(doc, field_objnum);
     auto split_widget = split_objnum
@@ -2779,12 +2864,6 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
   }
   mutable_widget->SetNewFor<CPDF_Reference>(pdfium::form_fields::kParent, doc,
                                             field_objnum);
-  // A widget without /F has no Print flag: viewers show it and printers
-  // drop it. A freshly authored widget prints, as Acrobat's do (/F 4).
-  if (!mutable_widget->KeyExist("F")) {
-    mutable_widget->SetNewFor<CPDF_Number>(
-        "F", static_cast<int>(pdfium::annotation_flags::kPrint));
-  }
   RetainPtr<CPDF_Array> kids = epdf::GetMutableArrayMember(
       doc, mutable_field.Get(), pdfium::form_fields::kKids,
       /*create_if_missing=*/true);
@@ -2808,15 +2887,7 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
     }
   }
 
-  if (toggle) {
-    mutable_widget->SetNewFor<CPDF_Name>("AS", kOffState);
-    BakeWidgetAppearance(doc, mutable_widget.Get(), family, state);
-    // The generator may key the "on" stream off a default; make sure the
-    // requested state name is addressable even when generation bailed.
-    NormalizeToggleOnState(mutable_widget.Get(), state);
-  } else {
-    BakeWidgetAppearance(doc, mutable_widget.Get(), family, ByteString());
-  }
+  FinishNewWidget(doc, mutable_widget.Get(), family, toggle, state);
   return true;
 }
 

@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "constants/annotation_flags.h"
 #include "constants/form_fields.h"
 #include "constants/form_flags.h"
 #include "core/fpdfapi/parser/cpdf_array.h"
@@ -1631,6 +1632,250 @@ TEST_F(EPDFFormEmbedderTest, AFieldWithoutWidgetsGetsNoDrawing) {
   EXPECT_NE(std::wstring::npos,
             GetEffectiveWidgetAppearance(document(), widget).find(L"Placed"));
   UnloadPage(page);
+}
+
+// A field of any kind can be one object with its widget: the widget becomes the
+// field, keeping its number and its place on the page, and gets what a widget
+// that joins a field gets.
+TEST_F(EPDFFormEmbedderTest, AMergedFieldIsItsWidget) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+
+  struct Case {
+    int family;
+    const wchar_t* name;
+    const char* on_state;
+  };
+  static constexpr Case kCases[] = {
+      {EPDF_FORMFIELD_FAMILY_PUSHBUTTON, L"button", nullptr},
+      {EPDF_FORMFIELD_FAMILY_CHECKBOX, L"checkbox", "agreed"},
+      {EPDF_FORMFIELD_FAMILY_RADIO, L"radio", "male"},
+      {EPDF_FORMFIELD_FAMILY_TEXT, L"text", nullptr},
+      {EPDF_FORMFIELD_FAMILY_COMBOBOX, L"combo", nullptr},
+      {EPDF_FORMFIELD_FAMILY_LISTBOX, L"list", nullptr},
+      {EPDF_FORMFIELD_FAMILY_SIGNATURE, L"signature", nullptr},
+  };
+  float bottom = 20;
+  for (const Case& c : kCases) {
+    SCOPED_TRACE(testing::Message() << "family " << c.family);
+    const uint32_t widget =
+        CreateWidgetAnnot(page, 20, bottom, 120, bottom + 20);
+    bottom += 24;
+    ASSERT_GT(widget, 0u);
+    ASSERT_TRUE(EPDFForm_CreateMergedField(document(), c.family,
+                                           GetFPDFWideString(c.name).get(),
+                                           widget, c.on_state));
+
+    EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+    ASSERT_TRUE(model);
+    const int index = EPDFForm_GetFieldIndexByObjNum(model, widget);
+    ASSERT_GE(index, 0);
+    EXPECT_EQ(c.name, GetWideString(EPDFForm_GetFieldName, model, index));
+    EXPECT_EQ(c.family, EPDFForm_GetFieldFamily(model, index));
+    EXPECT_EQ(EPDF_FORMFIELD_ORIGIN_ACROFORM,
+              EPDFForm_GetFieldOrigin(model, index));
+    ASSERT_EQ(1, EPDFForm_CountFieldWidgets(model, index));
+    EXPECT_EQ(widget, EPDFForm_GetFieldWidgetObjNum(model, index, 0));
+    EXPECT_EQ(c.on_state ? c.on_state : "", GetWidgetOnState(model, index, 0));
+    EXPECT_FALSE(EPDFForm_IsFieldWidgetChecked(model, index, 0));
+    EPDFForm_CloseModel(model);
+
+    RetainPtr<const CPDF_Dictionary> dict =
+        GetEffectiveIndirectDictionary(document(), widget);
+    ASSERT_TRUE(dict);
+    EXPECT_FALSE(dict->KeyExist(pdfium::form_fields::kKids));
+    EXPECT_FALSE(dict->KeyExist(pdfium::form_fields::kParent));
+    EXPECT_EQ(static_cast<int>(pdfium::annotation_flags::kPrint),
+              dict->GetIntegerFor("F"));
+    EXPECT_EQ(c.on_state ? "Off" : "", dict->GetNameFor("AS"));
+    EXPECT_TRUE(dict->KeyExist("AP"));
+  }
+  EXPECT_EQ(static_cast<int>(std::size(kCases)), FPDFPage_GetAnnotCount(page));
+
+  // A signature field among them: /SigFlags says so.
+  RetainPtr<const CPDF_Dictionary> acro_form =
+      CPDFDocumentFromFPDFDocument(document())
+          ->GetRoot()
+          ->GetDictFor("AcroForm");
+  ASSERT_TRUE(acro_form);
+  EXPECT_EQ(1, acro_form->GetIntegerFor("SigFlags"));
+  UnloadPage(page);
+}
+
+// The drawing of a merged field is the one the same widget gets as a kid.
+TEST_F(EPDFFormEmbedderTest, AMergedFieldIsDrawnAndFilledLikeAnyOther) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t merged = CreateWidgetAnnot(page, 20, 20, 180, 40);
+  ASSERT_TRUE(EPDFForm_CreateMergedField(document(), EPDF_FORMFIELD_FAMILY_TEXT,
+                                         GetFPDFWideString(L"merged").get(),
+                                         merged, nullptr));
+  const uint32_t field =
+      EPDFForm_CreateField(document(), EPDF_FORMFIELD_FAMILY_TEXT,
+                           GetFPDFWideString(L"apart").get(), 0);
+  const uint32_t kid = CreateWidgetAnnot(page, 20, 60, 180, 80);
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, kid, nullptr, nullptr, 0));
+
+  ASSERT_TRUE(embedpdf_test::FillTextField(document(), merged, L"Ada"));
+  ASSERT_TRUE(embedpdf_test::FillTextField(document(), field, L"Ada"));
+  const std::wstring drawing = GetEffectiveWidgetAppearance(document(), merged);
+  EXPECT_NE(std::wstring::npos, drawing.find(L"Ada"));
+  EXPECT_EQ(GetEffectiveWidgetAppearance(document(), kid), drawing);
+  UnloadPage(page);
+}
+
+// A dotted name puts a merged field under its parents, made on the way or
+// shared with a field that is there.
+TEST_F(EPDFFormEmbedderTest, AMergedFieldTakesItsPlaceInTheTree) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t name = CreateWidgetAnnot(page, 20, 20, 180, 40);
+  const uint32_t city = CreateWidgetAnnot(page, 20, 60, 180, 80);
+  ASSERT_TRUE(EPDFForm_CreateMergedField(
+      document(), EPDF_FORMFIELD_FAMILY_TEXT,
+      GetFPDFWideString(L"billing.name").get(), name, nullptr));
+  ASSERT_TRUE(EPDFForm_CreateMergedField(
+      document(), EPDF_FORMFIELD_FAMILY_TEXT,
+      GetFPDFWideString(L"billing.city").get(), city, nullptr));
+
+  RetainPtr<const CPDF_Dictionary> parent =
+      GetEffectiveIndirectDictionary(document(), name)
+          ->GetDictFor(pdfium::form_fields::kParent);
+  ASSERT_TRUE(parent);
+  EXPECT_EQ(parent, GetEffectiveIndirectDictionary(document(), city)
+                        ->GetDictFor(pdfium::form_fields::kParent));
+  EXPECT_EQ(2u, parent->GetArrayFor(pdfium::form_fields::kKids)->size());
+
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  EXPECT_EQ(2, EPDFForm_CountFields(model));
+  EXPECT_EQ(EPDFForm_GetFieldIndexByObjNum(model, name),
+            FieldIndexByName(model, L"billing.name"));
+  EXPECT_EQ(EPDFForm_GetFieldIndexByObjNum(model, city),
+            FieldIndexByName(model, L"billing.city"));
+  EPDFForm_CloseModel(model);
+
+  // Deleting them unlinks the fields and the parent they leave empty. No kid
+  // is detached: the widgets are the fields, and stay on their page.
+  for (uint32_t field : {name, city}) {
+    unsigned long detached = 99;
+    ASSERT_TRUE(EPDFForm_DeleteField(document(), field, nullptr, 0, &detached));
+    EXPECT_EQ(0ul, detached);
+  }
+  EXPECT_EQ(0u, CPDFDocumentFromFPDFDocument(document())
+                    ->GetRoot()
+                    ->GetDictFor("AcroForm")
+                    ->GetArrayFor("Fields")
+                    ->size());
+  EXPECT_EQ(2, FPDFPage_GetAnnotCount(page));
+  UnloadPage(page);
+}
+
+// A second widget splits a field this API merged, as it splits one another
+// program did: the field keeps its number, its widget moves to a new one.
+TEST_F(EPDFFormEmbedderTest, ASecondWidgetSplitsAMergedField) {
+  ASSERT_TRUE(OpenDocument("hello_world.pdf"));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t field = CreateWidgetAnnot(page, 20, 20, 40, 40);
+  ASSERT_TRUE(EPDFForm_CreateMergedField(
+      document(), EPDF_FORMFIELD_FAMILY_RADIO,
+      GetFPDFWideString(L"gender").get(), field, "male"));
+  // Its own widget can't be detached or attached.
+  EXPECT_FALSE(EPDFForm_DetachWidget(document(), field, field));
+  EXPECT_FALSE(
+      EPDFForm_AttachWidget(document(), field, field, "male", nullptr, 0));
+
+  const uint32_t second = CreateWidgetAnnot(page, 60, 20, 80, 40);
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(document(), field, second, "female", nullptr, 0));
+  EXPECT_EQ((std::vector<std::pair<std::wstring, std::string>>{
+                {L"male", "male"}, {L"female", "female"}}),
+            ToggleWidgets(document(), L"gender"));
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  const int index = EPDFForm_GetFieldIndexByObjNum(model, field);
+  ASSERT_GE(index, 0);
+  EXPECT_NE(field, EPDFForm_GetFieldWidgetObjNum(model, index, 0));
+  EXPECT_EQ(second, EPDFForm_GetFieldWidgetObjNum(model, index, 1));
+  EPDFForm_CloseModel(model);
+  EXPECT_EQ(2, FPDFPage_GetAnnotCount(page));
+  UnloadPage(page);
+}
+
+// What can't become a merged field is refused before anything is written.
+TEST_F(EPDFFormEmbedderTest, AMergedFieldRefusalWritesNothing) {
+  LayerDoc doc;
+  ASSERT_TRUE(OpenLayer("hello_world.pdf", &doc));
+  FPDF_PAGE page = FPDF_LoadPage(doc.layer, 0);
+  ASSERT_TRUE(page);
+  const uint32_t taken = CreateWidgetAnnot(page, 20, 20, 180, 40);
+  ASSERT_TRUE(EPDFForm_CreateMergedField(
+      doc.layer, EPDF_FORMFIELD_FAMILY_TEXT,
+      GetFPDFWideString(L"billing.name").get(), taken, nullptr));
+  const uint32_t group =
+      EPDFForm_CreateField(doc.layer, EPDF_FORMFIELD_FAMILY_TEXT,
+                           GetFPDFWideString(L"note").get(), 0);
+  const uint32_t kid = CreateWidgetAnnot(page, 20, 60, 180, 80);
+  ASSERT_TRUE(
+      EPDFForm_AttachWidget(doc.layer, group, kid, nullptr, nullptr, 0));
+  const uint32_t widget = CreateWidgetAnnot(page, 20, 100, 180, 120);
+  ScopedFPDFAnnotation square_annot(
+      EPDFPage_CreateAnnot(page, FPDF_ANNOT_SQUARE));
+  const uint32_t square = EPDFAnnot_GetObjectNumber(square_annot.get());
+  square_annot.reset();
+  FPDF_ClosePage(page);
+  ASSERT_GT(widget, 0u);
+  ASSERT_GT(square, 0u);
+
+  struct Case {
+    const char* what;
+    int family;
+    const wchar_t* name;
+    uint32_t widget;
+    const char* on_state;
+  };
+  const Case cases[] = {
+      {"a taken name", 4, L"billing.name", widget, nullptr},
+      {"the name of a group of fields", 4, L"billing", widget, nullptr},
+      {"a name under a field", 4, L"note.more", widget, nullptr},
+      {"an empty name", 4, L"", widget, nullptr},
+      {"an empty segment", 4, L"billing..city", widget, nullptr},
+      {"no name", 4, nullptr, widget, nullptr},
+      {"an unknown family", 0, L"new", widget, nullptr},
+      {"a checkbox without an on-state", 2, L"new", widget, nullptr},
+      {"a radio button whose on-state is Off", 3, L"new", widget, "Off"},
+      {"no widget", 4, L"new", 0, nullptr},
+      {"an object that isn't there", 4, L"new", 999999, nullptr},
+      {"an annotation of another kind", 4, L"new", square, nullptr},
+      {"a field's kid", 4, L"new", kid, nullptr},
+      {"a merged field", 4, L"new", taken, nullptr},
+  };
+  const unsigned long promoted = EPDFLayer_GetPromotedObjectCount(doc.layer);
+  const unsigned long last = EPDFLayer_GetLastObjectNumber(doc.layer);
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    ScopedFPDFWideString name = c.name ? GetFPDFWideString(c.name) : nullptr;
+    EXPECT_FALSE(EPDFForm_CreateMergedField(doc.layer, c.family, name.get(),
+                                            c.widget, c.on_state));
+    EXPECT_EQ(promoted, EPDFLayer_GetPromotedObjectCount(doc.layer));
+    EXPECT_EQ(last, EPDFLayer_GetLastObjectNumber(doc.layer));
+  }
+  RetainPtr<const CPDF_Dictionary> untouched =
+      GetEffectiveIndirectDictionary(doc.layer, widget);
+  ASSERT_TRUE(untouched);
+  EXPECT_FALSE(untouched->KeyExist(pdfium::form_fields::kFT));
+  EXPECT_FALSE(untouched->KeyExist(pdfium::form_fields::kT));
+  EXPECT_FALSE(untouched->KeyExist("AP"));
+
+  // The same widget, asked for rightly.
+  EXPECT_TRUE(EPDFForm_CreateMergedField(
+      doc.layer, EPDF_FORMFIELD_FAMILY_TEXT,
+      GetFPDFWideString(L"billing.city").get(), widget, nullptr));
 }
 
 TEST_F(EPDFFormEmbedderTest, AttachWidgetsFormsARadioGroup) {

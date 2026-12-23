@@ -366,6 +366,7 @@ int CheckEmbedPDFCApi(void) {
   CHK(EPDFForm_CountFieldWidgets);
   CHK(EPDFForm_CountFields);
   CHK(EPDFForm_CreateField);
+  CHK(EPDFForm_CreateMergedField);
   CHK(EPDFForm_DeleteField);
   CHK(EPDFForm_DetachWidget);
   CHK(EPDFForm_ExportFDF);
