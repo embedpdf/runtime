@@ -2551,8 +2551,9 @@ std::optional<NewFieldPlace> PlanNewField(CPDF_Document* doc,
   if (place.segments.empty()) {
     return std::nullopt;
   }
+  // GetDictFor() would take a stream's dictionary, which can't be written.
   RetainPtr<const CPDF_Dictionary> acro_form =
-      doc->GetRoot()->GetDictFor("AcroForm");
+      ToDictionary(doc->GetRoot()->GetDirectObjectFor("AcroForm"));
   if (acro_form ? !epdf::CanWriteArrayMember(doc, acro_form.Get(), "Fields")
                 : doc->GetRoot()->KeyExist("AcroForm")) {
     return std::nullopt;

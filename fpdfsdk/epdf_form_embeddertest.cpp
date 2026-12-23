@@ -1977,6 +1977,8 @@ TEST_F(EPDFFormEmbedderTest, ABrokenFormRefusesANewFieldWithoutAWrite) {
   } kCases[] = {
       {"/AcroForm is a number", "42", "<< >>"},
       {"/AcroForm refers to an array", "5 0 R", "[]"},
+      {"/AcroForm refers to a stream", "5 0 R",
+       "<< /Length 3 >>\nstream\nabc\nendstream"},
       {"/AcroForm refers to nothing", "99 0 R", "<< >>"},
       {"/Fields is a dictionary", "<< /Fields << >> >>", "<< >>"},
       {"/Fields refers to a dictionary", "<< /Fields 5 0 R >>", "<< >>"},
