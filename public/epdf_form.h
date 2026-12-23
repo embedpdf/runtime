@@ -636,7 +636,9 @@ EPDFForm_Repair(FPDF_DOCUMENT document,
 //               (EPDFLayer_RaiseLastObjectNumber()); ancestors created on
 //               the way always get the next free numbers.
 //
-// Bootstraps /AcroForm (with /DR and /DA) when the document has none.
+// The field gets its family's flags and no others: a parent's /Ff is not
+// passed down to it. Bootstraps /AcroForm (with /DR and /DA) when the document
+// has none.
 // Returns the new field dictionary's object number, or 0 on failure.
 FPDF_EXPORT uint32_t FPDF_CALLCONV
 EPDFForm_CreateField(FPDF_DOCUMENT document,
@@ -651,9 +653,10 @@ EPDFForm_CreateField(FPDF_DOCUMENT document,
 // their own.)
 //
 //   family, full_name - as EPDFForm_CreateField().
-//   widget_objnum - an unattached widget annotation (no /Parent, not a merged
-//               field). It becomes the field and keeps its object number,
-//               its place on its page and its entries.
+//   widget_objnum - an unattached widget annotation (no /Parent, not a field
+//               itself). It becomes the field and keeps its object number,
+//               its place on its page and its entries, but for /Ff: the
+//               field's flags are its family's.
 //   on_state  - as EPDFForm_AttachWidget(): the checked appearance state of a
 //               checkbox or radio button, NULL for other families.
 //
@@ -674,7 +677,7 @@ EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
 // Adopt an existing widget annotation as a view of |field_objnum|.
 //
 // The widget must be an unattached widget annotation (no /Parent, not a
-// merged field). For checkbox/radio fields |on_state| names the widget's
+// field itself). For checkbox/radio fields |on_state| names the widget's
 // checked appearance state and must be non-empty; for other families pass
 // NULL. Adoption wires /Parent + /Kids, seeds toggle /AP states and /AS,
 // and bakes the family-correct appearance stream (a signature field's: its

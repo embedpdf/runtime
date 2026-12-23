@@ -142,8 +142,15 @@ RetainPtr<CPDF_Dictionary> GetMutableAcroForm(CPDF_Document* doc,
     }
     return acro_form;
   }
+  // Something else there is refused before anything is copied for writing.
   if (const CPDF_Reference* ref = entry->AsReference()) {
-    return ToDictionary(doc->GetMutableIndirectObject(ref->GetRefObjNum()));
+    const uint32_t objnum = ref->GetRefObjNum();
+    return ToDictionary(doc->GetOrParseIndirectObject(objnum))
+               ? ToDictionary(doc->GetMutableIndirectObject(objnum))
+               : nullptr;
+  }
+  if (!entry->IsDictionary()) {
+    return nullptr;
   }
   RetainPtr<CPDF_Dictionary> mutable_root = doc->GetMutableRoot();
   return mutable_root ? mutable_root->GetMutableDictFor("AcroForm") : nullptr;

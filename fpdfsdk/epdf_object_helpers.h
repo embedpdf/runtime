@@ -16,10 +16,18 @@ class CPDF_Page;
 
 namespace epdf {
 
+// Whether |dict| has an array under |key|, or nothing there: what
+// GetMutableArrayMember() can write in. Reads only, for a caller that must
+// know before its first write.
+bool CanWriteArrayMember(CPDF_Document* doc,
+                         const CPDF_Dictionary* dict,
+                         ByteStringView key);
+
 // The array |dict| holds under |key|, ready to write: an indirect one is
 // copied up for writing (on a layer, into the open transaction), a direct one
 // is written in place. When |dict| has none, a new direct array when
-// |create_if_missing|, else null. |dict| must already be writable.
+// |create_if_missing|, else null. Null too, and nothing copied, when it holds
+// something else there. |dict| must already be writable.
 RetainPtr<CPDF_Array> GetMutableArrayMember(CPDF_Document* doc,
                                             CPDF_Dictionary* dict,
                                             ByteStringView key,

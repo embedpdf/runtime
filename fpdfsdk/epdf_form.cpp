@@ -2541,7 +2541,8 @@ struct NewFieldPlace {
 };
 
 // Finds the place |full_name| gives a new field. Reads only; nullopt when the
-// name is empty or taken, or a node on the way can't have children.
+// name is empty or taken, a node on the way can't have children, or the form
+// holds something else than the dictionary or array the field goes in.
 std::optional<NewFieldPlace> PlanNewField(CPDF_Document* doc,
                                           FPDF_WIDESTRING full_name) {
   NewFieldPlace place;
@@ -2552,6 +2553,10 @@ std::optional<NewFieldPlace> PlanNewField(CPDF_Document* doc,
   }
   RetainPtr<const CPDF_Dictionary> acro_form =
       doc->GetRoot()->GetDictFor("AcroForm");
+  if (acro_form ? !epdf::CanWriteArrayMember(doc, acro_form.Get(), "Fields")
+                : doc->GetRoot()->KeyExist("AcroForm")) {
+    return std::nullopt;
+  }
   RetainPtr<const CPDF_Array> level =
       acro_form ? acro_form->GetArrayFor("Fields") : nullptr;
   for (size_t i = 0; i < place.segments.size(); ++i) {
@@ -2568,6 +2573,10 @@ std::optional<NewFieldPlace> PlanNewField(CPDF_Document* doc,
     }
     if (found->GetObjNum() == 0) {
       return std::nullopt;  // direct-object intermediate: not authorable
+    }
+    if (!epdf::CanWriteArrayMember(doc, found.Get(),
+                                   pdfium::form_fields::kKids)) {
+      return std::nullopt;
     }
     place.existing_path.push_back(found->GetObjNum());
     level = found->GetArrayFor(pdfium::form_fields::kKids);
@@ -2631,7 +2640,9 @@ uint32_t LinkNewField(CPDF_Document* doc,
     }
     if (terminal) {
       node->SetNewFor<CPDF_Name>(pdfium::form_fields::kFT, author.field_type);
-      if (author.flags != 0) {
+      // The field has its family's flags alone: those a parent hands down, or
+      // the widget came with, could make it another family.
+      if (author.flags != 0 || InheritedFieldFlags(node.Get()) != 0) {
         node->SetNewFor<CPDF_Number>(pdfium::form_fields::kFf,
                                      static_cast<int>(author.flags));
       }
@@ -2656,13 +2667,22 @@ uint32_t LinkNewField(CPDF_Document* doc,
   return 0;
 }
 
-// An unattached widget annotation: no field's kid, and no field itself.
+// An unattached widget annotation: no field's kid, and no field itself. One
+// that /Fields lists is a field, even without an /FT.
 bool IsUnattachedWidget(CPDF_Document* doc, uint32_t widget_objnum) {
   RetainPtr<const CPDF_Dictionary> widget =
       ToDictionary(doc->GetOrParseIndirectObject(widget_objnum));
-  return widget && widget->GetNameFor("Subtype") == "Widget" &&
-         !widget->KeyExist(pdfium::form_fields::kParent) &&
-         !widget->KeyExist(pdfium::form_fields::kFT);
+  if (!widget || widget->GetNameFor("Subtype") != "Widget" ||
+      widget->KeyExist(pdfium::form_fields::kParent) ||
+      widget->KeyExist(pdfium::form_fields::kFT)) {
+    return false;
+  }
+  const CPDF_Dictionary* root = doc->GetRoot();
+  RetainPtr<const CPDF_Dictionary> acro_form =
+      root ? root->GetDictFor("AcroForm") : nullptr;
+  RetainPtr<const CPDF_Array> fields =
+      acro_form ? acro_form->GetArrayFor("Fields") : nullptr;
+  return !ArrayReferencesDict(fields.Get(), widget_objnum, widget.Get());
 }
 
 // What a widget gets once it belongs to a field: the print flag when it has no
@@ -2791,7 +2811,9 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
     return false;
   }
 
-  if (!IsUnattachedWidget(doc, widget_objnum)) {
+  if (!IsUnattachedWidget(doc, widget_objnum) ||
+      !epdf::CanWriteArrayMember(doc, field.Get(),
+                                 pdfium::form_fields::kKids)) {
     return false;
   }
   // A merged field splits below: the number its widget half moves to must be

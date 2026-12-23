@@ -1878,6 +1878,209 @@ TEST_F(EPDFFormEmbedderTest, AMergedFieldRefusalWritesNothing) {
       GetFPDFWideString(L"billing.city").get(), widget, nullptr));
 }
 
+// A parent hands its /Ff down to the fields under it. A new field has its
+// family's flags and no others, or a parent's radio flag would turn a new check
+// box into a radio button.
+TEST_F(EPDFFormEmbedderTest, ANewFieldHasItsFamilysFlagsUnderAnyParent) {
+  constexpr struct {
+    int family;
+    const char* on_state;
+    uint32_t flags;
+  } kFamilies[] = {
+      {EPDF_FORMFIELD_FAMILY_PUSHBUTTON, nullptr, 1u << 16},
+      {EPDF_FORMFIELD_FAMILY_CHECKBOX, "Yes", 0},
+      {EPDF_FORMFIELD_FAMILY_RADIO, "Yes", 1u << 15},
+      {EPDF_FORMFIELD_FAMILY_TEXT, nullptr, 0},
+      {EPDF_FORMFIELD_FAMILY_COMBOBOX, nullptr, 1u << 17},
+      {EPDF_FORMFIELD_FAMILY_LISTBOX, nullptr, 0},
+      {EPDF_FORMFIELD_FAMILY_SIGNATURE, nullptr, 0},
+  };
+  auto check = [&](const std::string& pdf, const wchar_t* name, bool merged) {
+    for (const auto& family : kFamilies) {
+      SCOPED_TRACE(family.family);
+      LayerDoc doc;
+      ASSERT_TRUE(OpenLayerFromMemory(pdf, &doc));
+      ScopedFPDFWideString full_name = GetFPDFWideString(name);
+      uint32_t field = 4;
+      if (merged) {
+        ASSERT_TRUE(EPDFForm_CreateMergedField(
+            doc.layer, family.family, full_name.get(), field, family.on_state));
+      } else {
+        field =
+            EPDFForm_CreateField(doc.layer, family.family, full_name.get(), 0);
+        ASSERT_GT(field, 0u);
+      }
+      EPDF_FORM_MODEL model = EPDFForm_LoadModel(doc.layer);
+      ASSERT_TRUE(model);
+      const int index = EPDFForm_GetFieldIndexByObjNum(model, field);
+      EXPECT_GE(index, 0);
+      EXPECT_EQ(family.family, EPDFForm_GetFieldFamily(model, index));
+      EXPECT_EQ(family.flags, EPDFForm_GetFieldFlags(model, index));
+      EPDFForm_CloseModel(model);
+    }
+  };
+  // Radio button, push button, combo box, read-only.
+  for (const char* flags : {"32768", "65536", "131072", "1"}) {
+    SCOPED_TRACE(flags);
+    const std::string group =
+        "<< /T (group) /Kids [6 0 R] /Ff " + std::string(flags) + " >>";
+    const std::string pdf = MakePdf({
+        "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 R] "
+        ">>",
+        "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /P 3 0 R >>",
+        group,
+        "<< /T (choice) /Parent 5 0 R /FT /Btn >>",
+    });
+    // The field right under that parent, and under a new node between the two.
+    for (const wchar_t* name : {L"group.new", L"group.sub.new"}) {
+      check(pdf, name, /*merged=*/false);
+      check(pdf, name, /*merged=*/true);
+    }
+  }
+}
+
+// An annotation that is in no field can still carry a /Ff.
+TEST_F(EPDFFormEmbedderTest, AMergedFieldDropsTheFlagsItsWidgetCarried) {
+  LayerDoc doc;
+  ASSERT_TRUE(OpenLayerFromMemory(
+      MakePdf({
+          "<< /Type /Catalog /Pages 2 0 R >>",
+          "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 "
+          "R] >>",
+          "<< /Type /Annot /Subtype /Widget /Rect [10 10 30 30] /P 3 0 R "
+          "/Ff 32769 >>",
+      }),
+      &doc));
+  ASSERT_TRUE(
+      EPDFForm_CreateMergedField(doc.layer, EPDF_FORMFIELD_FAMILY_CHECKBOX,
+                                 GetFPDFWideString(L"agreed").get(), 4, "Yes"));
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(doc.layer);
+  ASSERT_TRUE(model);
+  const int index = EPDFForm_GetFieldIndexByObjNum(model, 4);
+  EXPECT_GE(index, 0);
+  EXPECT_EQ(EPDF_FORMFIELD_FAMILY_CHECKBOX,
+            EPDFForm_GetFieldFamily(model, index));
+  EXPECT_EQ(0u, EPDFForm_GetFieldFlags(model, index));
+  EPDFForm_CloseModel(model);
+}
+
+// Where a form holds something else than the dictionary or array a new field
+// goes in, the call fails, and it finds that out before it writes.
+TEST_F(EPDFFormEmbedderTest, ABrokenFormRefusesANewFieldWithoutAWrite) {
+  constexpr struct {
+    const char* what;
+    const char* form;    // the catalog's /AcroForm
+    const char* object;  // object 5
+  } kCases[] = {
+      {"/AcroForm is a number", "42", "<< >>"},
+      {"/AcroForm refers to an array", "5 0 R", "[]"},
+      {"/AcroForm refers to nothing", "99 0 R", "<< >>"},
+      {"/Fields is a dictionary", "<< /Fields << >> >>", "<< >>"},
+      {"/Fields refers to a dictionary", "<< /Fields 5 0 R >>", "<< >>"},
+      {"/Fields refers to nothing", "<< /Fields 99 0 R >>", "<< >>"},
+      {"a parent's /Kids is a number", "<< /Fields [5 0 R] >>",
+       "<< /T (group) /Kids 7 >>"},
+      {"a parent's /Kids refers to a dictionary", "<< /Fields [5 0 R] >>",
+       "<< /T (group) /Kids 4 0 R >>"},
+  };
+  for (const auto& c : kCases) {
+    SCOPED_TRACE(c.what);
+    LayerDoc doc;
+    ASSERT_TRUE(OpenLayerFromMemory(
+        MakePdf({
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm " + std::string(c.form) +
+                " >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+            "/Annots [4 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /P 3 0 R >>",
+            c.object,
+            "<< /T (field) /FT /Tx >>",
+        }),
+        &doc));
+    const unsigned long last = EPDFLayer_GetLastObjectNumber(doc.layer);
+    ScopedFPDFWideString name = GetFPDFWideString(L"group.new");
+    EXPECT_EQ(0u, EPDFForm_CreateField(doc.layer, EPDF_FORMFIELD_FAMILY_TEXT,
+                                       name.get(), 0));
+    EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+    EXPECT_FALSE(EPDFForm_CreateMergedField(
+        doc.layer, EPDF_FORMFIELD_FAMILY_TEXT, name.get(), 4, nullptr));
+    EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+    EXPECT_EQ(last, EPDFLayer_GetLastObjectNumber(doc.layer));
+  }
+}
+
+// The same of the other calls that write in the form's dictionary or a field's
+// /Kids.
+TEST_F(EPDFFormEmbedderTest, ABrokenFormRefusesAWidgetAndAnOrderWithoutAWrite) {
+  // A field on its own, and one that is its widget.
+  for (const char* field :
+       {"<< /T (field) /FT /Tx /Kids 7 >>",
+        "<< /T (field) /FT /Tx /Kids 7 /Type /Annot /Subtype /Widget "
+        "/Rect [10 60 90 90] /P 3 0 R >>"}) {
+    SCOPED_TRACE(field);
+    LayerDoc doc;
+    ASSERT_TRUE(OpenLayerFromMemory(
+        MakePdf({
+            "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [5 0 R] >> >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+            "/Annots [4 0 R 5 0 R] >>",
+            "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /P 3 0 R >>",
+            field,
+        }),
+        &doc));
+    const unsigned long last = EPDFLayer_GetLastObjectNumber(doc.layer);
+    EXPECT_FALSE(EPDFForm_AttachWidget(doc.layer, 5, 4, nullptr, nullptr, 0));
+    EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+    EXPECT_EQ(last, EPDFLayer_GetLastObjectNumber(doc.layer));
+  }
+
+  LayerDoc doc;
+  ASSERT_TRUE(OpenLayerFromMemory(
+      MakePdf({
+          "<< /Type /Catalog /Pages 2 0 R /AcroForm 42 >>",
+          "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] >>",
+          "<< /T (field) /FT /Tx >>",
+      }),
+      &doc));
+  const uint32_t order[] = {4};
+  EXPECT_FALSE(EPDFForm_SetCalculationOrder(doc.layer, order, 1));
+  EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+}
+
+// A field that lacks its /FT and is its widget: /Fields lists it, so it is no
+// unattached widget. Made a field again it would be listed twice, or be its own
+// parent; as another field's widget it would be in both.
+TEST_F(EPDFFormEmbedderTest, AWidgetTheFormListsIsAField) {
+  LayerDoc doc;
+  ASSERT_TRUE(OpenLayerFromMemory(
+      MakePdf({
+          "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R] "
+          ">> "
+          ">>",
+          "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+          "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Annots [4 0 "
+          "R] >>",
+          "<< /Type /Annot /Subtype /Widget /Rect [10 10 90 40] /P 3 0 R "
+          "/T (group) >>",
+          "<< /T (field) /FT /Tx >>",
+      }),
+      &doc));
+  for (const wchar_t* name : {L"new", L"group.new"}) {
+    EXPECT_FALSE(
+        EPDFForm_CreateMergedField(doc.layer, EPDF_FORMFIELD_FAMILY_TEXT,
+                                   GetFPDFWideString(name).get(), 4, nullptr));
+    EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+  }
+  EXPECT_FALSE(EPDFForm_AttachWidget(doc.layer, 5, 4, nullptr, nullptr, 0));
+  EXPECT_EQ(0u, EPDFLayer_GetPromotedObjectCount(doc.layer));
+}
+
 TEST_F(EPDFFormEmbedderTest, AttachWidgetsFormsARadioGroup) {
   ASSERT_TRUE(OpenDocument("hello_world.pdf"));
   FPDF_PAGE page = LoadPage(0);
