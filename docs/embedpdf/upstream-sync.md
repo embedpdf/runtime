@@ -125,8 +125,10 @@ All commands run from the fork's root.
   program built against each phone, Mac and Windows archive at its floor, run
   in an iOS simulator (`ios-sim-arm64`), in an Android emulator at the floor's
   API level (`android-x64`), on the Mac runner (`darwin-arm64`, and
-  `darwin-x64` under Rosetta) and on a Windows runner of each CPU.
-  `ios-arm64` and `android-arm64` are linked only; every other row must run
+  `darwin-x64` under Rosetta) and on a Windows runner of each CPU. The static
+  Apple archives run the same way, linked with the SDK's libc++ and the
+  frameworks. `ios-arm64`, `ios-static-arm64` and `android-arm64` are linked
+  only; every other row must run
   its program (`EMBEDPDF_MUST_RUN`), so a runner that can't run its target
   fails. The iOS and macOS rows also build a Swift program against their
   XCFramework slice and run it, and the macOS rows the C program too.
