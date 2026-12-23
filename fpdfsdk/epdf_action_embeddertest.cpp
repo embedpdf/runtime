@@ -981,6 +981,129 @@ TEST_F(EPDFActionEmbedderTest, DestinationArrayJunkBeyondViewIsIgnored) {
   EXPECT_FLOAT_EQ(3.0f, zoom);
 }
 
+// A destination's entry that is neither a number nor a name holds its place
+// as a null, and nothing it reaches is copied. Here the left edge is a
+// stream, the zoom is an array whose every level lists the next one twice (a
+// copy of it would double forty times) and the page of the second action is
+// a stream.
+TEST_F(EPDFActionEmbedderTest, DestinationEntriesOfOtherKindsReadAsNulls) {
+  embedpdf_test::ScopedTestDocument document(NewTestDocument());
+  ASSERT_TRUE(document);
+  ScopedFPDFPage page(FPDFPage_New(document.get(), 0, 612, 792));
+  ASSERT_TRUE(page);
+  const uint32_t page_objnum = EPDFPage_GetObjectNumber(page.get());
+  ASSERT_GT(page_objnum, 0u);
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document.get());
+  ASSERT_TRUE(doc);
+
+  const ByteString bytes("stream bytes");
+  RetainPtr<CPDF_Stream> stream =
+      doc->NewIndirect<CPDF_Stream>(bytes.unsigned_span());
+  RetainPtr<CPDF_Array> levels = doc->NewIndirect<CPDF_Array>();
+  levels->AppendNew<CPDF_Number>(7);
+  for (int i = 0; i < 40; ++i) {
+    RetainPtr<CPDF_Array> above = doc->NewIndirect<CPDF_Array>();
+    above->AppendNew<CPDF_Reference>(doc, levels->GetObjNum());
+    above->AppendNew<CPDF_Reference>(doc, levels->GetObjNum());
+    levels = std::move(above);
+  }
+
+  for (const char* subtype : {"GoTo", "GoToR"}) {
+    SCOPED_TRACE(subtype);
+    RetainPtr<CPDF_Dictionary> action = doc->NewIndirect<CPDF_Dictionary>();
+    action->SetNewFor<CPDF_Name>("S", subtype);
+    action->SetNewFor<CPDF_String>("F", "other.pdf");
+    RetainPtr<CPDF_Array> destination = action->SetNewFor<CPDF_Array>("D");
+    destination->AppendNew<CPDF_Reference>(doc, page_objnum);
+    destination->AppendNew<CPDF_Name>("XYZ");
+    destination->AppendNew<CPDF_Reference>(doc, stream->GetObjNum());
+    destination->AppendNew<CPDF_Number>(2);
+    destination->AppendNew<CPDF_Reference>(doc, levels->GetObjNum());
+
+    ScopedEPDFActionModel model(
+        EPDFAction_LoadModel(FPDFActionFromCPDFDictionary(action.Get())));
+    ASSERT_TRUE(model);
+    const EPDF_ACTION_NODE_ID root = EPDFAction_GetRootNode(model.get());
+    FPDF_DEST dest = EPDFAction_GetNodeDest(document.get(), model.get(), root);
+    ASSERT_TRUE(dest);
+    EXPECT_EQ(page_objnum, EPDFDest_GetPageObjectNumber(document.get(), dest));
+    const CPDF_Array* copy = CPDFArrayFromFPDFDest(dest);
+    ASSERT_EQ(5u, copy->size());
+    EXPECT_TRUE(copy->GetObjectAt(2)->IsNull());
+    EXPECT_TRUE(copy->GetObjectAt(4)->IsNull());
+    FPDF_BOOL has_x = true;
+    FPDF_BOOL has_y = false;
+    FPDF_BOOL has_zoom = true;
+    FS_FLOAT x = 0;
+    FS_FLOAT y = 0;
+    FS_FLOAT zoom = 0;
+    ASSERT_TRUE(FPDFDest_GetLocationInPage(dest, &has_x, &has_y, &has_zoom, &x,
+                                           &y, &zoom));
+    EXPECT_FALSE(has_x);
+    EXPECT_TRUE(has_y);
+    EXPECT_FLOAT_EQ(2.0f, y);
+    EXPECT_FALSE(has_zoom);
+  }
+
+  RetainPtr<CPDF_Dictionary> no_page = doc->NewIndirect<CPDF_Dictionary>();
+  no_page->SetNewFor<CPDF_Name>("S", "GoTo");
+  RetainPtr<CPDF_Array> destination = no_page->SetNewFor<CPDF_Array>("D");
+  destination->AppendNew<CPDF_Reference>(doc, stream->GetObjNum());
+  destination->AppendNew<CPDF_Name>("Fit");
+  ScopedEPDFActionModel model(
+      EPDFAction_LoadModel(FPDFActionFromCPDFDictionary(no_page.Get())));
+  ASSERT_TRUE(model);
+  FPDF_DEST dest = EPDFAction_GetNodeDest(document.get(), model.get(),
+                                          EPDFAction_GetRootNode(model.get()));
+  ASSERT_TRUE(dest);
+  EXPECT_TRUE(CPDFArrayFromFPDFDest(dest)->GetObjectAt(0)->IsNull());
+  EXPECT_EQ(0u, EPDFDest_GetPageObjectNumber(document.get(), dest));
+}
+
+// The view's name written as a string reads as its name does, so it is
+// copied; a string anywhere else, or one that names no view, is not.
+TEST_F(EPDFActionEmbedderTest, DestinationViewNameAsAStringIsKept) {
+  embedpdf_test::ScopedTestDocument document(NewTestDocument());
+  ASSERT_TRUE(document);
+  ScopedFPDFPage page(FPDFPage_New(document.get(), 0, 612, 792));
+  ASSERT_TRUE(page);
+  const uint32_t page_objnum = EPDFPage_GetObjectNumber(page.get());
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(document.get());
+  ASSERT_TRUE(doc);
+
+  struct Case {
+    const char* view;
+    bool kept;
+    unsigned long mode;
+  };
+  for (const Case& c : {
+           Case{"FitH", true, PDFDEST_VIEW_FITH},
+           Case{"NoSuchView", false, PDFDEST_VIEW_UNKNOWN_MODE},
+       }) {
+    SCOPED_TRACE(c.view);
+    RetainPtr<CPDF_Dictionary> action = doc->NewIndirect<CPDF_Dictionary>();
+    action->SetNewFor<CPDF_Name>("S", "GoTo");
+    RetainPtr<CPDF_Array> destination = action->SetNewFor<CPDF_Array>("D");
+    destination->AppendNew<CPDF_Reference>(doc, page_objnum);
+    destination->AppendNew<CPDF_String>(c.view);
+    destination->AppendNew<CPDF_String>("FitH");
+
+    ScopedEPDFActionModel model(
+        EPDFAction_LoadModel(FPDFActionFromCPDFDictionary(action.Get())));
+    ASSERT_TRUE(model);
+    FPDF_DEST dest = EPDFAction_GetNodeDest(
+        document.get(), model.get(), EPDFAction_GetRootNode(model.get()));
+    ASSERT_TRUE(dest);
+    const CPDF_Array* copy = CPDFArrayFromFPDFDest(dest);
+    ASSERT_EQ(3u, copy->size());
+    EXPECT_EQ(c.kept, copy->GetObjectAt(1)->IsString());
+    EXPECT_TRUE(copy->GetObjectAt(2)->IsNull());
+    unsigned long count = 0;
+    FS_FLOAT params[4] = {};
+    EXPECT_EQ(c.mode, FPDFDest_GetView(dest, &count, params));
+  }
+}
+
 namespace {
 
 EPDF_ACTION_TARGET NameTarget(const ScopedFPDFWideString& name) {

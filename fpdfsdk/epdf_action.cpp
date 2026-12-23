@@ -14,6 +14,7 @@
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_document.h"
+#include "core/fpdfapi/parser/cpdf_null.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfdoc/cpdf_action.h"
 #include "core/fpdfdoc/cpdf_dest.h"
@@ -142,16 +143,16 @@ RetainPtr<const CPDF_Array> SnapshotDestination(const CPDF_Action& action,
     return nullptr;
   }
 
-  RetainPtr<const CPDF_Array> source;
-  if (document) {
-    CPDF_Dest destination = action.GetDest(document);
-    source = pdfium::WrapRetain(destination.GetArray());
-  } else {
-    source = ToArray(dict->GetDirectObjectFor("D"));
-  }
+  const CPDF_Dest destination =
+      document ? action.GetDest(document)
+               : CPDF_Dest(ToArray(dict->GetDirectObjectFor("D")));
+  const CPDF_Array* source = destination.GetArray();
   if (!source) {
     return nullptr;
   }
+  // A string is read in one place only: as the view's name (entry 1), where
+  // it counts as a name does.
+  const bool view_is_named = destination.GetZoomMode() != 0;
 
   auto snapshot = pdfium::MakeRetain<CPDF_Array>();
   // Copy only the elements FPDFDest can read; trailing junk in an oversized
@@ -173,11 +174,16 @@ RetainPtr<const CPDF_Array> SnapshotDestination(const CPDF_Action& action,
       page->SetObjNum(value->GetObjNum());
       continue;
     }
-    RetainPtr<CPDF_Object> clone = value->CloneDirectObject();
-    if (!clone) {
-      return nullptr;
+    // FPDFDest reads a number or a name here, and only those are copied. An
+    // entry of any other kind holds its place as a null, which reads the
+    // same: a copy of an array, a dictionary or a stream would bring along
+    // all it reaches.
+    if (value->IsNumber() || value->IsName() ||
+        (i == 1 && view_is_named && value->IsString())) {
+      snapshot->Append(value->Clone());
+    } else {
+      snapshot->AppendNew<CPDF_Null>();
     }
-    snapshot->Append(std::move(clone));
   }
   snapshot->Freeze();
   return snapshot;

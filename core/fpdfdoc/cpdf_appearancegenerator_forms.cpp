@@ -127,7 +127,10 @@ ByteString GenerateTextFieldAP(const CPDF_Dictionary* annot_dict,
   const uint32_t flags = ff_field ? ff_field->GetInteger() : 0;
   RetainPtr<const CPDF_Object> max_len_field =
       CPDF_FormField::GetFieldAttrForDict(annot_dict, "MaxLen");
-  const uint32_t max_len = max_len_field ? max_len_field->GetInteger() : 0;
+  // A /MaxLen below one is no limit and no comb, as CPVT takes it.
+  const int max_len_value = max_len_field ? max_len_field->GetInteger() : 0;
+  const size_t max_len =
+      max_len_value > 0 ? static_cast<size_t>(max_len_value) : 0;
 
   CPDF_RichTextLayout::Field field;
   field.text = value_override
