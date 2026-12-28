@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -242,8 +243,10 @@ bool DetachWidgetFromAcroForm(CPDF_Document* doc,
     changed |= RemoveDictFromArray(kids.Get(), widget_dict);
   }
 
+  // EmbedPDF(bug-fix): guard against cyclic /Parent chains in malformed forms.
+  std::set<const CPDF_Dictionary*> visited;
   RetainPtr<CPDF_Dictionary> current = parent;
-  while (current) {
+  while (current && visited.insert(current.Get()).second) {
     RetainPtr<CPDF_Array> current_kids = current->GetMutableArrayFor("Kids");
     if (current_kids && !current_kids->IsEmpty()) {
       break;
