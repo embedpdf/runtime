@@ -2141,3 +2141,88 @@ TEST_F(EPDFRedactEmbedderTest, ADecodedImagesMatteIsWrittenInItsNewColorSpace) {
     EXPECT_EQ(3u, matte->size());
   }
 }
+
+// Acrobat Bates numbering (/Subtype /BatesN) stores prefix and number together
+// in a single annotation's /AP/N stream. Redacting only the number must remove
+// the number, the annotation, and its /PieceInfo metadata while preserving the
+// unredacted prefix text.
+TEST_F(EPDFRedactEmbedderTest,
+       PartialRedactionOfBatesAnnotationPreservesPrefixAndStripsMetadata) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>",
+      StreamObject("", ""),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Annot /Subtype /BatesN /F 68 /Rect [50 20 210 40] "
+      "/AP << /N 7 0 R >> >>",
+      StreamObject(
+          "/Type /XObject /Subtype /Form /BBox [0 0 160 20] "
+          "/Resources << /Font << /F1 5 0 R >> >> "
+          "/PieceInfo << /ADBE_CompoundType << /Private /BatesN >> >>",
+          "BT /F1 12 Tf 0 4 Td (PREFIX ) Tj 70 0 Td (000120) Tj ET"),
+  });
+  for (bool layer : {false, true}) {
+    SCOPED_TRACE(layer ? "layer transaction" : "document");
+    OpenedPdf opened = OpenPdf(input, layer);
+    ASSERT_TRUE(opened.doc);
+    ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+    ASSERT_TRUE(page);
+    // Cover only the "000120" portion [115..215, 18..42], leaving "PREFIX".
+    ASSERT_NO_FATAL_FAILURE(
+        MarkAndApply(opened.doc.get(), page.get(), layer, {115, 42, 215, 18}));
+    EXPECT_EQ(0, FPDFPage_GetAnnotCount(page.get()));
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    const std::string saved = GetString();
+    EXPECT_EQ(std::string::npos, saved.find("000120"));
+    EXPECT_EQ(std::string::npos, saved.find("ADBE_CompoundType"));
+    OpenedPdf reopened = OpenPdf(saved, /*layer=*/false);
+    ASSERT_TRUE(reopened.doc);
+    ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+    ASSERT_TRUE(reopened_page);
+    EXPECT_EQ(0, FPDFPage_GetAnnotCount(reopened_page.get()));
+    const std::wstring text = ReadText(reopened_page.get());
+    EXPECT_NE(std::wstring::npos, text.find(L"PREFIX"));
+    EXPECT_EQ(std::wstring::npos, text.find(L"000120"));
+  }
+}
+
+// A /Watermark annotation attached to a hidden Optional Content Group must be
+// deleted without flattening its hidden appearance into visible page content.
+TEST_F(EPDFRedactEmbedderTest, HiddenOcWatermarkAnnotationIsNotFlattened) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [8 0 R] "
+      "/D << /OFF [8 0 R] >> >> >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 100] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> /Annots [6 0 R] >>",
+      StreamObject("", ""),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Annot /Subtype /Watermark /F 4 /Rect [20 20 220 60] "
+      "/OC 8 0 R /AP << /N 7 0 R >> >>",
+      StreamObject(
+          "/Type /XObject /Subtype /Form /BBox [0 0 200 40] "
+          "/Resources << /Font << /F1 5 0 R >> >>",
+          "BT /F1 14 Tf 10 10 Td (HIDDEN_WM) Tj ET"),
+      "<< /Type /OCG /Name (HiddenLayer) >>",
+  });
+  OpenedPdf opened = OpenPdf(input, /*layer=*/false);
+  ASSERT_TRUE(opened.doc);
+  ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+  ASSERT_TRUE(page);
+  // Touch only the right edge of the watermark.
+  ASSERT_NO_FATAL_FAILURE(
+      MarkAndApply(opened.doc.get(), page.get(), false, {190, 60, 220, 20}));
+  EXPECT_EQ(0, FPDFPage_GetAnnotCount(page.get()));
+  ClearString();
+  ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+  const std::string saved = GetString();
+  EXPECT_EQ(std::string::npos, saved.find("HIDDEN_WM"));
+  OpenedPdf reopened = OpenPdf(saved, /*layer=*/false);
+  ASSERT_TRUE(reopened.doc);
+  ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+  ASSERT_TRUE(reopened_page);
+  EXPECT_EQ(L"", ReadText(reopened_page.get()));
+}
