@@ -44,6 +44,8 @@ class CPDF_Type3Font final : public CPDF_SimpleFont {
   // EmbedPDF(redaction): the /CharProcs name of the glyph `charcode` draws, or
   // null.
   const char* GetCharProcName(uint32_t charcode) const;
+  // EmbedPDF(redaction): tight drawn glyph box for redaction hit-testing.
+  FX_RECT GetTightCharBBox(uint32_t charcode);
   void CheckType3FontMetrics();
 
   CFX_Matrix& GetFontMatrix() { return font_matrix_; }

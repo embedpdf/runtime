@@ -2141,3 +2141,45 @@ TEST_F(EPDFRedactEmbedderTest, ADecodedImagesMatteIsWrittenInItsNewColorSpace) {
     EXPECT_EQ(3u, matte->size());
   }
 }
+
+// Many PDF generators emit Type3 glyphs with an oversized dummy d1 cache box
+// (e.g. "1 0 -10 -10 10 10 d1" under FontMatrix [1 0 0 1 0 0]). Redacting one
+// glyph must hit-test against the glyph's tight drawn bounds rather than the
+// oversized d1 box so distant unredacted text on the page survives.
+TEST_F(EPDFRedactEmbedderTest, Type3OversizedD1BoxDoesNotOverRedactNeighbors) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> >>",
+      // Draw glyph A at (20, 100) and glyph B at (180, 100) with 12pt size.
+      // With FontMatrix [1 0 0 1 0 0] and d1 [-10 -10 10 10], the raw d1 box
+      // expands by 120pt in every direction and overlaps (20, 100) from (180, 100).
+      StreamObject("",
+                   "BT /F1 12 Tf 20 100 Td (A) Tj ET "
+                   "BT /F1 12 Tf 180 100 Td (B) Tj ET"),
+      "<< /Type /Font /Subtype /Type3 /FontBBox [-10 -10 10 10] "
+      "/FontMatrix [1 0 0 1 0 0] /CharProcs << /A 6 0 R /B 7 0 R >> "
+      "/Encoding << /Type /Encoding /Differences [65 /A /B] >> "
+      "/FirstChar 65 /LastChar 66 /Widths [1 1] >>",
+      StreamObject("", "1 0 -10 -10 10 10 d1 0 0 0.6 0.8 re f"),
+      StreamObject("", "1 0 -10 -10 10 10 d1 0 0 0.6 0.8 re f"),
+  });
+  for (bool layer : {false, true}) {
+    SCOPED_TRACE(layer ? "layer transaction" : "document");
+    OpenedPdf opened = OpenPdf(input, layer);
+    ASSERT_TRUE(opened.doc);
+    ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+    ASSERT_TRUE(page);
+    // Redact only glyph A at (20, 100)..(32, 112).
+    ASSERT_NO_FATAL_FAILURE(
+        MarkAndApply(opened.doc.get(), page.get(), layer, {18, 115, 35, 98}));
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    OpenedPdf reopened = OpenPdf(GetString(), /*layer=*/false);
+    ASSERT_TRUE(reopened.doc);
+    ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+    ASSERT_TRUE(reopened_page);
+    EXPECT_EQ(L"B", ReadText(reopened_page.get()));
+  }
+}
