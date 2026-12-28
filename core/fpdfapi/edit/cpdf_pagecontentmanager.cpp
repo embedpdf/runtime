@@ -31,7 +31,9 @@ CPDF_PageContentManager::CPDF_PageContentManager(
     CPDF_Document* document)
     : page_obj_holder_(page_obj_holder),
       document_(document),
-      objects_with_multi_refs_(GetObjectsWithMultipleReferences(document_)) {
+      // EmbedPDF(faithful-content-rewrite): reuse cached multi-ref set.
+      objects_with_multi_refs_(
+          document_->GetCachedObjectsWithMultipleReferences()) {
   // EmbedPDF(faithful-content-rewrite): for Form XObjects, the content is the
   // XObject stream itself, not a separate "Contents" entry. Use
   // GetMutableFormStream() to detect this.

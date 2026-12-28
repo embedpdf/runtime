@@ -54,7 +54,8 @@ class CPDF_PageContentManager {
 
   UnownedPtr<CPDF_PageObjectHolder> const page_obj_holder_;
   UnownedPtr<CPDF_Document> const document_;
-  const std::set<uint32_t> objects_with_multi_refs_;
+  // EmbedPDF(faithful-content-rewrite): references the document's cached set.
+  const std::set<uint32_t>& objects_with_multi_refs_;
   // EmbedPDF(faithful-content-rewrite): true if this is a Form XObject
   // (content is in the XObject stream itself). False for Pages (content is in
   // "Contents" entry).

@@ -239,6 +239,9 @@ class CPDF_Document : public Observable,
   bool MovePages(pdfium::span<const int> page_indices, int dest_page_index);
 
   int GetPageCount() const;
+  // EmbedPDF(faithful-content-rewrite): cached multi-ref scan for content
+  // generation to avoid repeated O(objects) traversals across pages/forms.
+  const std::set<uint32_t>& GetCachedObjectsWithMultipleReferences() const;
   bool IsPageLoaded(int iPage) const;
   // EmbedPDF(layer-seam): virtual, so a layer answers from its own page tree.
   virtual RetainPtr<const CPDF_Dictionary> GetPageDictionary(int iPage);
@@ -471,6 +474,9 @@ class CPDF_Document : public Observable,
   std::unique_ptr<JBig2_DocumentContext> codec_context_;
   std::unique_ptr<LinkListIface> links_context_;
   std::set<uint32_t> modified_apstream_ids_;
+  // EmbedPDF(faithful-content-rewrite): see
+  // GetCachedObjectsWithMultipleReferences().
+  mutable std::optional<std::set<uint32_t>> cached_multi_ref_objects_;
   // EmbedPDF(save-security): see SetPendingSecurity().
   std::optional<PendingSecurity> pending_security_;
   std::vector<uint32_t> page_list_;  // Page number to page's dict objnum.
