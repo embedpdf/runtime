@@ -377,7 +377,11 @@ met only in buttons other apps made. Either way the icon fit (`/MK /IF`) is read
 upstream's `CPDF_IconFit` and the icon is placed by our own `IconPlacement`, by ISO 32000-2 Table
 250: upstream's own placement (`CPDF_IconFit::GetScale` and `GetImageOffset`, used by its form
 filler) puts an icon whose fit names no `/A` at the bottom left, where the table's default is the
-middle, and reads an icon narrower than one unit as one unit wide. A field's appearance is a new
+middle, and reads an icon narrower than one unit as one unit wide. A combo box shows its chosen
+option's name (`ComboBoxText`), where upstream's generator draws the code `/V` holds, and a list box
+marks its chosen options. Both read them in one place, `ChosenOptions`, as the form model does
+(`CPDF_FormField::IsItemSelected`): `/I` counts only while it names the options `/V` holds.
+A field's appearance is a new
 stream on every redraw, whatever kind the field is: the stream it had may be another widget's or
 a picture a push button showed, so it is never written into, and the icon its resources named
 goes with it. It also stays as it reads, so a capture taken before the redraw

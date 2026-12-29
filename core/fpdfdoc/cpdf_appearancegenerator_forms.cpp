@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <sstream>
 #include <utility>
 #include <vector>
@@ -45,6 +46,7 @@
 #include "core/fpdfdoc/cpdf_iconfit.h"
 #include "core/fpdfdoc/cpdf_interactiveform.h"
 #include "core/fpdfdoc/cpdf_richtextlayout.h"
+#include "core/fxcrt/containers/contains.h"
 #include "core/fxcrt/fx_string_wrappers.h"
 #include "core/fxcrt/fx_system.h"
 #include "core/fxcrt/stream_write_utils.h"
@@ -146,6 +148,89 @@ ByteString GenerateTextFieldAP(const CPDF_Dictionary* annot_dict,
   return FieldText(map, options, std::move(field), body_rect);
 }
 
+// The two texts of a choice field's option (/Opt): its code, which /V holds,
+// and its name, which people read. An option given as one text is both.
+enum class OptionPart : size_t { kCode = 0, kName = 1 };
+
+WideString OptionText(const CPDF_Array* opts, size_t index, OptionPart part) {
+  RetainPtr<const CPDF_Object> option = opts->GetDirectObjectAt(index);
+  if (const CPDF_Array* pair = option ? option->AsArray() : nullptr) {
+    option = pair->GetDirectObjectAt(static_cast<size_t>(part));
+  }
+  return option && option->IsString() ? option->GetUnicodeText() : WideString();
+}
+
+// The values a choice field's /V holds: its one text, or each of its array's.
+std::vector<WideString> ChoiceValues(const CPDF_Object* v_field) {
+  std::vector<WideString> values;
+  if (const CPDF_Array* array = v_field ? v_field->AsArray() : nullptr) {
+    for (size_t i = 0; i < array->size(); ++i) {
+      values.push_back(array->GetUnicodeTextAt(i));
+    }
+  } else if (v_field) {
+    values.push_back(v_field->GetUnicodeText());
+  }
+  return values;
+}
+
+// The chosen options of a choice field, by their places in |opts|: the ones
+// /I names while their codes are the ones /V holds (or there is no /V), else
+// every option whose code /V holds. /I tells options with the same code apart,
+// and where it differs from /V, /V takes precedence (ISO 32000-2 12.7.5.4).
+// The form model reads a field the same way (CPDF_FormField::IsItemSelected()).
+std::vector<size_t> ChosenOptions(const CPDF_Dictionary* annot_dict,
+                                  const CPDF_Array* opts) {
+  RetainPtr<const CPDF_Object> v_field =
+      CPDF_FormField::GetFieldAttrForDict(annot_dict, pdfium::form_fields::kV);
+  const std::vector<WideString> values = ChoiceValues(v_field.Get());
+  const std::multiset<WideString> held(values.begin(), values.end());
+
+  RetainPtr<const CPDF_Array> indices =
+      ToArray(CPDF_FormField::GetFieldAttrForDict(annot_dict, "I"));
+  std::vector<size_t> named;
+  std::multiset<WideString> named_codes;
+  for (size_t i = 0; indices && i < indices->size(); ++i) {
+    const int index = indices->GetIntegerAt(i);
+    if (index >= 0 && static_cast<size_t>(index) < opts->size()) {
+      named.push_back(index);
+      named_codes.insert(OptionText(opts, index, OptionPart::kCode));
+    }
+  }
+  if (!v_field || named_codes == held) {
+    return named;
+  }
+
+  std::vector<size_t> chosen;
+  for (size_t i = 0; i < opts->size(); ++i) {
+    if (pdfium::Contains(held, OptionText(opts, i, OptionPart::kCode))) {
+      chosen.push_back(i);
+    }
+  }
+  return chosen;
+}
+
+// What a combo box shows for its value: the name of the chosen option, or the
+// value itself when it is none of the options (text typed into an editable
+// one). No value shows nothing, whatever an option with an empty code is
+// named: an empty field is no choice of that option.
+WideString ComboBoxText(const CPDF_Dictionary* annot_dict) {
+  RetainPtr<const CPDF_Object> v_field =
+      CPDF_FormField::GetFieldAttrForDict(annot_dict, pdfium::form_fields::kV);
+  const std::vector<WideString> values = ChoiceValues(v_field.Get());
+  if (values.empty() || values.front().IsEmpty()) {
+    return WideString();
+  }
+  RetainPtr<const CPDF_Array> opts =
+      ToArray(CPDF_FormField::GetFieldAttrForDict(annot_dict, "Opt"));
+  if (opts) {
+    const std::vector<size_t> chosen = ChosenOptions(annot_dict, opts.Get());
+    if (!chosen.empty()) {
+      return OptionText(opts.Get(), chosen.front(), OptionPart::kName);
+    }
+  }
+  return values.front();
+}
+
 ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
                               const CFX_FloatRect& body_rect,
                               const CFX_Color& text_color,
@@ -155,8 +240,6 @@ ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
                               const WideString* value_override) {
   fxcrt::ostringstream body_stream;
 
-  RetainPtr<const CPDF_Object> v_field =
-      CPDF_FormField::GetFieldAttrForDict(annot_dict, pdfium::form_fields::kV);
   CFX_FloatRect button_rect = body_rect;
   button_rect.left = button_rect.right - 13;
   button_rect.Normalize();
@@ -166,9 +249,7 @@ ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
   edit_rect.Deflate(4.0f, 0);
 
   CPDF_RichTextLayout::Field field;
-  field.text = value_override
-                   ? *value_override
-                   : (v_field ? v_field->GetUnicodeText() : WideString());
+  field.text = value_override ? *value_override : ComboBoxText(annot_dict);
   field.size = font_size;
   field.centered = true;
   const ByteString edit = FieldText(map, options, std::move(field), edit_rect);
@@ -208,8 +289,7 @@ ByteString GenerateListBoxAP(const CPDF_Dictionary* annot_dict,
     return ByteString();
   }
 
-  RetainPtr<const CPDF_Array> selections =
-      ToArray(CPDF_FormField::GetFieldAttrForDict(annot_dict, "I"));
+  const std::vector<size_t> chosen = ChosenOptions(annot_dict, opts.Get());
   RetainPtr<const CPDF_Object> top_index =
       CPDF_FormField::GetFieldAttrForDict(annot_dict, "TI");
   const int32_t top = top_index ? top_index->GetInteger() : 0;
@@ -221,26 +301,10 @@ ByteString GenerateListBoxAP(const CPDF_Dictionary* annot_dict,
       break;
     }
 
-    if (RetainPtr<const CPDF_Object> opt = opts->GetDirectObjectAt(i)) {
+    if (opts->GetDirectObjectAt(i)) {
       CPDF_RichTextLayout::Field field;
-      if (opt->IsString()) {
-        field.text = opt->GetUnicodeText();
-      } else if (const CPDF_Array* opt_array = opt->AsArray()) {
-        RetainPtr<const CPDF_Object> opt_item = opt_array->GetDirectObjectAt(1);
-        if (opt_item) {
-          field.text = opt_item->GetUnicodeText();
-        }
-      }
-      bool is_selected = false;
-      if (selections) {
-        for (size_t s = 0, ssz = selections->size(); s < ssz; s++) {
-          int value = selections->GetIntegerAt(s);
-          if (value >= 0 && i == static_cast<size_t>(value)) {
-            is_selected = true;
-            break;
-          }
-        }
-      }
+      field.text = OptionText(opts.Get(), i, OptionPart::kName);
+      const bool is_selected = pdfium::Contains(chosen, i);
       // A row is one line, from the top of what is left.
       field.size = FXSYS_IsFloatZero(font_size) ? 12.0f : font_size;
       float item_height = 0;
