@@ -2141,3 +2141,46 @@ TEST_F(EPDFRedactEmbedderTest, ADecodedImagesMatteIsWrittenInItsNewColorSpace) {
     EXPECT_EQ(3u, matte->size());
   }
 }
+
+// Two pages share an indirect /Resources dict whose indirect /Font sub-dict
+// has refcount 1 (referenced only by the shared /Resources dict). Redacting
+// page 0 removes /F1 from page 0 and prunes unused fonts, so cloning /Resources
+// must also clone the indirect /Font sub-dict to leave page 1's font intact.
+TEST_F(EPDFRedactEmbedderTest,
+       SharedResourcesWithIndirectSubdictPreservesOtherPages) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 5 0 R "
+      "/Resources 7 0 R >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 6 0 R "
+      "/Resources 7 0 R >>",
+      StreamObject("", "BT /F1 18 Tf 20 100 Td (REDACT) Tj ET"),
+      StreamObject("", "BT /F2 18 Tf 20 100 Td (SURVIVES) Tj ET"),
+      "<< /Font 8 0 R >>",
+      "<< /F1 9 0 R /F2 10 0 R >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
+  });
+  for (bool layer : {false, true}) {
+    SCOPED_TRACE(layer ? "layer transaction" : "document");
+    OpenedPdf opened = OpenPdf(input, layer);
+    ASSERT_TRUE(opened.doc);
+    {
+      ScopedFPDFPage page0(FPDF_LoadPage(opened.doc.get(), 0));
+      ASSERT_TRUE(page0);
+      ASSERT_NO_FATAL_FAILURE(MarkAndApply(opened.doc.get(), page0.get(), layer,
+                                           {15, 130, 150, 90}));
+    }
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    OpenedPdf reopened = OpenPdf(GetString(), /*layer=*/false);
+    ASSERT_TRUE(reopened.doc);
+    ScopedFPDFPage p0(FPDF_LoadPage(reopened.doc.get(), 0));
+    ScopedFPDFPage p1(FPDF_LoadPage(reopened.doc.get(), 1));
+    ASSERT_TRUE(p0);
+    ASSERT_TRUE(p1);
+    EXPECT_EQ(L"", ReadText(p0.get()));
+    EXPECT_EQ(L"SURVIVES", ReadText(p1.get()));
+  }
+}
