@@ -189,18 +189,21 @@ bool IsChoiceFamily(int family) {
 }
 
 // A field's /V or /DV. A checkbox's or radio group's is the name of the state
-// it turns on, and reads as its widgets' on-states do.
+// it turns on, and reads as its widgets' on-states do. In a file that has a
+// string there, the string's text is that name.
 FieldValueRecord SnapshotFieldValue(RetainPtr<const CPDF_Object> object,
                                     bool is_toggle) {
   FieldValueRecord record;
   if (!object || object->IsNull()) {
     return record;
   }
-  if (is_toggle && object->IsName()) {
+  if (is_toggle && (object->IsName() || object->IsString())) {
+    const ByteString state = object->IsName()
+                                 ? object->GetString()
+                                 : object->GetUnicodeText().ToUTF8();
     record.kind = EPDF_FORM_VALUE_SCALAR;
     record.values.push_back(WideString::FromUTF8(
-        epdf::TextFromStateName(object->GetString().AsStringView())
-            .AsStringView()));
+        epdf::TextFromStateName(state.AsStringView()).AsStringView()));
     return record;
   }
   if (object->IsString() || object->IsName()) {

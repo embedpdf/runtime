@@ -714,10 +714,11 @@ TEST_F(EPDFFormEmbedderTest, ToggleValueIsTheNameItIsGiven) {
 namespace {
 
 // A radio group (object 4) of two buttons (objects 5 and 6), whose on-states
-// are the names `first` and `second` as a file writes them. The second is
-// the group's default.
-std::string RadioGroupNamed(const std::string& first,
-                            const std::string& second) {
+// are the names `first` and `second` as a file writes them, with the default
+// `fallback`.
+std::string RadioGroupWithDefault(const std::string& first,
+                                  const std::string& second,
+                                  const std::string& fallback) {
   const auto button = [](const std::string& state, const char* rect) {
     return "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /P 3 0 R /F 4 "
            "/Rect " +
@@ -729,12 +730,18 @@ std::string RadioGroupNamed(const std::string& first,
       "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
       "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
       "/Annots [5 0 R 6 0 R] >>",
-      "<< /FT /Btn /Ff 49152 /T (group) /V /Off /DV /" + second +
+      "<< /FT /Btn /Ff 49152 /T (group) /V /Off /DV " + fallback +
           " /Kids [5 0 R 6 0 R] >>",
       button(first, "[20 20 40 40]"),
       button(second, "[60 20 80 40]"),
       Stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", ""),
   });
+}
+
+// The same group, with its second button as the default.
+std::string RadioGroupNamed(const std::string& first,
+                            const std::string& second) {
+  return RadioGroupWithDefault(first, second, "/" + second);
 }
 
 // The bytes of the name `dict` holds under `key`.
@@ -798,6 +805,40 @@ TEST_F(EPDFFormEmbedderTest, AToggleNameInAnyEncodingIsWrittenBack) {
     ASSERT_TRUE(SetOneDefault(document(), 4u, L"Off"));
     ASSERT_TRUE(SetOneDefault(document(), 4u, test.text));
     EXPECT_EQ(bytes, NameBytes(document(), 4u, "DV"));
+    CloseDocument();
+  }
+}
+
+// Some files have a string for a toggle's value or default. Its text is the
+// name of the state, whichever way the string is written, and it reads as the
+// button it names does.
+TEST_F(EPDFFormEmbedderTest, AStringNamesTheToggleWithItsText) {
+  static constexpr struct {
+    const char* first;  // the two names as a file writes them
+    const char* second;
+    const char* fallback;  // names the second button
+  } kCases[] = {
+      {"No", "Yes", "(Yes)"},
+      {"No", "Yes", "<FEFF005900650073>"},
+      {"No", "#E3#81#AF", "<FEFF306F>"},
+      {"No", "#C3#A9", "(\\351)"},
+      // A '#' of the text's own is no byte: the first button here is E9.
+      {"#E9", "#23E9", "(#E9)"},
+      {"No", "Item#20#2312", "(Item #12)"},
+  };
+  for (const auto& test : kCases) {
+    SCOPED_TRACE(test.fallback);
+    ASSERT_TRUE(OpenDocumentFromMemory(
+        RadioGroupWithDefault(test.first, test.second, test.fallback)));
+    EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+    ASSERT_TRUE(model);
+    const std::wstring fallback = GetDefaultFieldValue(model, 0);
+    EXPECT_EQ(ByteString(GetWidgetOnState(model, 0, 1).c_str()),
+              WideString(fallback.c_str()).ToUTF8());
+    EPDFForm_CloseModel(model);
+
+    ASSERT_TRUE(SetOneValue(document(), 4u, fallback));
+    EXPECT_EQ(PDF_NameDecode(test.second), NameBytes(document(), 4u, "V"));
     CloseDocument();
   }
 }
