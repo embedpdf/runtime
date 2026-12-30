@@ -605,3 +605,112 @@ TEST_F(EPDFRichTextLayoutEmbedderTest, FieldMatchesCpvt) {
     }
   }
 }
+
+// A character costs the same to lay out whatever the length of its text: a
+// line looks at its own glyphs, not at every glyph of the text. 40,000
+// characters, in a field and in a box of rich text, read in one direction
+// and in two (an item for each word), come out in lines that fit, with every
+// letter drawn once.
+TEST_F(EPDFRichTextLayoutEmbedderTest, ALineLooksAtItsOwnGlyphs) {
+  constexpr size_t kLength = 40000;
+  constexpr float kWidth = 200.0f;
+  CPDF_Document* doc = CPDFDocumentFromFPDFDocument(doc_.get());
+  RetainPtr<CPDF_Font> helvetica = CPDF_Font::GetStockFont(doc, "Helvetica");
+  ASSERT_TRUE(helvetica);
+
+  // How many times |lines| draw |letter|.
+  auto drawn = [](const std::vector<Line>& lines, wchar_t letter) {
+    size_t count = 0;
+    for (const Line& line : lines) {
+      for (const GlyphRun& run : line.runs) {
+        for (size_t i = 0; i < run.text.GetLength(); ++i) {
+          count += run.text[i] == letter ? 1 : 0;
+        }
+      }
+    }
+    return count;
+  };
+  auto check = [&](const std::vector<Line>& lines, size_t letters) {
+    EXPECT_GT(lines.size(), 500u);
+    for (const Line& line : lines) {
+      ASSERT_LE(line.width, kWidth + 0.01f);
+    }
+    EXPECT_EQ(letters, drawn(lines, L'a'));
+  };
+
+  for (const wchar_t* words :
+       {L"lorem ipsum dolor sit amet, ", L"ab \x05D0\x05D1 "}) {
+    SCOPED_TRACE(WideString(words).ToUTF8().c_str());
+    WideString text;
+    size_t letters = 0;
+    while (text.GetLength() < kLength) {
+      text += words;
+      ++letters;  // each has one "a"
+    }
+
+    CPDF_AnnotFontMap map(doc, helvetica, "F",
+                          /*allow_registered_fallbacks=*/true);
+    CPDF_RichTextLayout::Field field;
+    field.text = text;
+    field.face_entry = 0;
+    field.size = kSize;
+    field.multiline = true;
+    CPDF_RichTextLayout layout(&map, {});
+    check(layout.ArrangeField(field, CFX_FloatRect(0, 0, kWidth, 300)).lines,
+          letters);
+
+    check(Arrange(text, /*rtl=*/false, kWidth), letters);
+  }
+}
+
+// A letter spacing below zero can put an advance below zero, and then a
+// longer text may be narrower than a shorter one. Such a text's line ends
+// are tried one by one, with no search among them: a line takes all that is
+// left when the whole fits, though a word of it alone does not, and an end
+// that does not fit stops the line at the last one that did.
+TEST_F(EPDFRichTextLayoutEmbedderTest, AnAdvanceBelowZeroIsTriedEndByEnd) {
+  struct Case {
+    const wchar_t* text;
+    float letter_spacing;
+    float width;
+    std::vector<WideString> lines;
+  };
+  const std::vector<Case> cases = {
+      // "Hello" is 11.3 pt wide and "Hello i" 10.9 pt: an "l" and an "i"
+      // are narrower than the spacing takes away.
+      {L"Hello i", -3.2f, 11.0f, {L"Hello i"}},
+      // The zero-width space is half a point below zero: "ab" is too wide,
+      // and "b", the space and "c" together are not.
+      {L"ab\x200B"
+       L"cdef",
+       -0.5f,
+       12.0f,
+       {L"a",
+        L"b\x200B"
+        L"c",
+        L"d", L"ef"}},
+  };
+  for (const char* family : {"Helvetica", "Arimo"}) {
+    SCOPED_TRACE(family);
+    for (const Case& c : cases) {
+      SCOPED_TRACE(WideString(c.text).ToUTF8().c_str());
+      CPDF_RichTextDocument document;
+      document.body.family = WideString::FromASCII(family);
+      document.body.size = kSize;
+      document.body.letter_spacing = c.letter_spacing;
+      CPDF_RichTextParagraph paragraph;
+      paragraph.runs.push_back({c.text, {}});
+      document.paragraphs.push_back(std::move(paragraph));
+
+      std::vector<WideString> lines;
+      for (const Line& line : Arrange(document, c.width)) {
+        WideString text;
+        for (const GlyphRun& run : line.runs) {
+          text += run.text;
+        }
+        lines.push_back(text);
+      }
+      EXPECT_EQ(c.lines, lines);
+    }
+  }
+}

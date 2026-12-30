@@ -553,6 +553,44 @@ TEST_F(EPDFOutlineEmbedderTest, TitleColorAndStyle) {
   EXPECT_FALSE(EPDFOutline_SetStyle(doc.get(), kA, -1));
 }
 
+// A color's entries are read as an array reads any number: a reference to a
+// number counts, and an entry that isn't a number is zero.
+TEST_F(EPDFOutlineEmbedderTest, AColorReadsEachEntryAsANumber) {
+  struct Case {
+    const char* color;
+    float r;
+    float g;
+    float b;
+  };
+  for (const Case& c : {
+           Case{"[/a /b /c]", 0, 0, 0},
+           Case{"[null (text) << >>]", 0, 0, 0},
+           Case{"[6 0 R 0.25 6 0 R]", 0.5f, 0.25f, 0.5f},
+           Case{"[7 0 R 1 0]", 0, 1, 0},
+       }) {
+    SCOPED_TRACE(c.color);
+    embedpdf_test::ScopedTestDocument doc = Open(MakePdf({
+        "<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R >>",
+        "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] >>",
+        "<< /Type /Outlines /First 5 0 R /Last 5 0 R /Count 1 >>",
+        std::string("<< /Title (One) /Parent 4 0 R /C ") + c.color + " >>",
+        "0.5",
+        "/name",
+    }));
+    ASSERT_TRUE(doc);
+    FPDF_BOOKMARK item = FPDFBookmark_GetFirstChild(doc.get(), nullptr);
+    ASSERT_TRUE(item);
+    float r = -1;
+    float g = -1;
+    float b = -1;
+    ASSERT_TRUE(FPDFBookmark_GetColor(item, &r, &g, &b));
+    EXPECT_FLOAT_EQ(c.r, r);
+    EXPECT_FLOAT_EQ(c.g, g);
+    EXPECT_FLOAT_EQ(c.b, b);
+  }
+}
+
 TEST_F(EPDFOutlineEmbedderTest, SetActionReplacesTheDestination) {
   embedpdf_test::ScopedTestDocument doc = Open();
   ASSERT_TRUE(doc);
