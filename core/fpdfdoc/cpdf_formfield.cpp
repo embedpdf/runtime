@@ -44,8 +44,9 @@ RetainPtr<const CPDF_Object> GetFieldAttrRecursive(
     return nullptr;
   }
 
+  // EmbedPDF(forms-model): a null entry is no entry (ISO 32000-2, 7.3.9).
   RetainPtr<const CPDF_Object> pAttr = pFieldDict->GetDirectObjectFor(name);
-  if (pAttr) {
+  if (pAttr && !pAttr->IsNull()) {
     return pAttr;
   }
 
@@ -844,8 +845,10 @@ bool CPDF_FormField::IsSelectedOption(const WideString& wsOptValue) const {
   const CPDF_Array* pValueArray = pValueObject->AsArray();
   if (pValueArray) {
     CPDF_ArrayLocker locker(pValueArray);
-    for (const auto& pObj : locker) {
-      if (pObj->IsString() && pObj->GetUnicodeText() == wsOptValue) {
+    // EmbedPDF(forms-model): an entry can be a reference.
+    for (const auto& pEntry : locker) {
+      RetainPtr<const CPDF_Object> pObj = pEntry->GetDirect();
+      if (ToString(pObj) && pObj->GetUnicodeText() == wsOptValue) {
         return true;
       }
     }
@@ -865,8 +868,10 @@ bool CPDF_FormField::IsSelectedIndex(int iOptIndex) const {
   const CPDF_Array* pSelectedIndicesArray = pSelectedIndicesObject->AsArray();
   if (pSelectedIndicesArray) {
     CPDF_ArrayLocker locker(pSelectedIndicesArray);
-    for (const auto& pObj : locker) {
-      if (pObj->IsNumber() && pObj->GetInteger() == iOptIndex) {
+    // EmbedPDF(forms-model): an entry can be a reference.
+    for (const auto& pEntry : locker) {
+      RetainPtr<const CPDF_Object> pObj = pEntry->GetDirect();
+      if (ToNumber(pObj) && pObj->GetInteger() == iOptIndex) {
         return true;
       }
     }
@@ -929,8 +934,10 @@ bool CPDF_FormField::UseSelectedIndicesObject() const {
       return false;
     }
     CPDF_ArrayLocker locker(pValueArray);
-    for (const auto& pObj : locker) {
-      if (pObj->IsString()) {
+    // EmbedPDF(forms-model): an entry can be a reference.
+    for (const auto& pEntry : locker) {
+      RetainPtr<const CPDF_Object> pObj = pEntry->GetDirect();
+      if (ToString(pObj)) {
         values[pObj->GetUnicodeText()]++;
       }
     }
@@ -947,8 +954,10 @@ bool CPDF_FormField::UseSelectedIndicesObject() const {
   const int num_options = CountOptions();
   if (pSelectedIndicesArray) {
     CPDF_ArrayLocker locker(pSelectedIndicesArray);
-    for (const auto& pObj : locker) {
-      if (!pObj->IsNumber()) {
+    // EmbedPDF(forms-model): an entry can be a reference.
+    for (const auto& pEntry : locker) {
+      RetainPtr<const CPDF_Object> pObj = pEntry->GetDirect();
+      if (!ToNumber(pObj)) {
         return false;
       }
 

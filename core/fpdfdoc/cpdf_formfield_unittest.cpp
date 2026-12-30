@@ -14,6 +14,7 @@
 #include "core/fpdfapi/parser/cpdf_document.h"
 #include "core/fpdfapi/parser/cpdf_indirect_object_holder.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
+#include "core/fpdfapi/parser/cpdf_null.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
@@ -333,4 +334,43 @@ TEST(CPDFFormFieldTest, IsItemSelected) {
                              /*expected_use_indices=*/false, expected_indices,
                              excluded_indices);
   }
+}
+
+// EmbedPDF(forms-model): what /V and /I hold counts the same whether it is
+// there itself or through a reference.
+TEST(CPDFFormFieldTest, IsItemSelectedReadsThroughReferences) {
+  ScopedCPDF_PageModule page_module;
+  CPDF_TestDocument doc;
+  auto opt_array = pdfium::MakeRetain<CPDF_Array>();
+  for (const wchar_t* option : {L"Alpha", L"Beta", L"Gamma"}) {
+    opt_array->AppendNew<CPDF_String>(option);
+  }
+  auto values = pdfium::MakeRetain<CPDF_Array>();
+  values->AppendNew<CPDF_Reference>(
+      &doc, doc.NewIndirect<CPDF_String>(L"Alpha")->GetObjNum());
+  values->AppendNew<CPDF_String>(L"Gamma");
+  TestMultiselectFieldDict(opt_array, values, /*selected_indices=*/nullptr,
+                           /*expected_use_indices=*/false, {0, 2}, {-1, 3});
+
+  auto selected_indices = pdfium::MakeRetain<CPDF_Array>();
+  selected_indices->AppendNew<CPDF_Reference>(
+      &doc, doc.NewIndirect<CPDF_Number>(0)->GetObjNum());
+  selected_indices->AppendNew<CPDF_Number>(2);
+  TestMultiselectFieldDict(opt_array, values, selected_indices,
+                           /*expected_use_indices=*/true, {0, 2}, {-1, 3});
+}
+
+// EmbedPDF(forms-model): a null /V is no /V, so /I decides, and it is no
+// choice of an option whose value is empty.
+TEST(CPDFFormFieldTest, ANullValueIsNoValue) {
+  ScopedCPDF_PageModule page_module;
+  auto opt_array = pdfium::MakeRetain<CPDF_Array>();
+  opt_array->AppendNew<CPDF_String>(L"");
+  opt_array->AppendNew<CPDF_String>(L"Beta");
+  TestMultiselectFieldDict(opt_array, pdfium::MakeRetain<CPDF_Null>(),
+                           /*selected_indices=*/nullptr,
+                           /*expected_use_indices=*/false, {}, {-1, 2});
+  TestMultiselectFieldDict(opt_array, pdfium::MakeRetain<CPDF_Null>(),
+                           pdfium::MakeRetain<CPDF_Number>(1),
+                           /*expected_use_indices=*/true, {1}, {-1, 2});
 }

@@ -146,7 +146,42 @@ ByteString GenerateTextFieldAP(const CPDF_Dictionary* annot_dict,
   return FieldText(map, options, std::move(field), body_rect);
 }
 
-ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
+// The form model of the choice field |annot_dict| shows, so that a drawing
+// shows the options the API reports as selected; null when it is no choice
+// field.
+RetainPtr<const CPDF_FormField> ChoiceFieldOf(CPDF_Dictionary* annot_dict) {
+  auto field = pdfium::MakeRetain<CPDF_FormField>(
+      /*pForm=*/nullptr, pdfium::WrapRetain(annot_dict));
+  const CPDF_FormField::Type type = field->GetType();
+  return type == CPDF_FormField::kComboBox || type == CPDF_FormField::kListBox
+             ? field
+             : nullptr;
+}
+
+// What a combo box shows for its value: the name of the chosen option, or the
+// value itself when it is none of the options (text typed into an editable
+// one). No value shows nothing, whatever an option with an empty code is
+// named: an empty field is no choice of that option.
+WideString ComboBoxText(CPDF_Dictionary* annot_dict) {
+  RetainPtr<const CPDF_Object> v_field =
+      CPDF_FormField::GetFieldAttrForDict(annot_dict, pdfium::form_fields::kV);
+  if (const CPDF_Array* values = v_field ? v_field->AsArray() : nullptr) {
+    v_field = values->GetDirectObjectAt(0);
+  }
+  const WideString value = v_field ? v_field->GetUnicodeText() : WideString();
+  RetainPtr<const CPDF_FormField> field = ChoiceFieldOf(annot_dict);
+  if (value.IsEmpty() || !field) {
+    return value;
+  }
+  for (int i = 0; i < field->CountOptions(); ++i) {
+    if (field->IsItemSelected(i)) {
+      return field->GetOptionLabel(i);
+    }
+  }
+  return value;
+}
+
+ByteString GenerateComboBoxAP(CPDF_Dictionary* annot_dict,
                               const CFX_FloatRect& body_rect,
                               const CFX_Color& text_color,
                               float font_size,
@@ -155,8 +190,6 @@ ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
                               const WideString* value_override) {
   fxcrt::ostringstream body_stream;
 
-  RetainPtr<const CPDF_Object> v_field =
-      CPDF_FormField::GetFieldAttrForDict(annot_dict, pdfium::form_fields::kV);
   CFX_FloatRect button_rect = body_rect;
   button_rect.left = button_rect.right - 13;
   button_rect.Normalize();
@@ -166,9 +199,7 @@ ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
   edit_rect.Deflate(4.0f, 0);
 
   CPDF_RichTextLayout::Field field;
-  field.text = value_override
-                   ? *value_override
-                   : (v_field ? v_field->GetUnicodeText() : WideString());
+  field.text = value_override ? *value_override : ComboBoxText(annot_dict);
   field.size = font_size;
   field.centered = true;
   const ByteString edit = FieldText(map, options, std::move(field), edit_rect);
@@ -196,7 +227,7 @@ ByteString GenerateComboBoxAP(const CPDF_Dictionary* annot_dict,
   return ByteString(body_stream);
 }
 
-ByteString GenerateListBoxAP(const CPDF_Dictionary* annot_dict,
+ByteString GenerateListBoxAP(CPDF_Dictionary* annot_dict,
                              const CFX_FloatRect& body_rect,
                              const CFX_Color& text_color,
                              float font_size,
@@ -208,8 +239,11 @@ ByteString GenerateListBoxAP(const CPDF_Dictionary* annot_dict,
     return ByteString();
   }
 
-  RetainPtr<const CPDF_Array> selections =
-      ToArray(CPDF_FormField::GetFieldAttrForDict(annot_dict, "I"));
+  RetainPtr<const CPDF_FormField> choice = ChoiceFieldOf(annot_dict);
+  if (!choice) {
+    return ByteString();
+  }
+
   RetainPtr<const CPDF_Object> top_index =
       CPDF_FormField::GetFieldAttrForDict(annot_dict, "TI");
   const int32_t top = top_index ? top_index->GetInteger() : 0;
@@ -221,26 +255,10 @@ ByteString GenerateListBoxAP(const CPDF_Dictionary* annot_dict,
       break;
     }
 
-    if (RetainPtr<const CPDF_Object> opt = opts->GetDirectObjectAt(i)) {
+    if (opts->GetDirectObjectAt(i)) {
       CPDF_RichTextLayout::Field field;
-      if (opt->IsString()) {
-        field.text = opt->GetUnicodeText();
-      } else if (const CPDF_Array* opt_array = opt->AsArray()) {
-        RetainPtr<const CPDF_Object> opt_item = opt_array->GetDirectObjectAt(1);
-        if (opt_item) {
-          field.text = opt_item->GetUnicodeText();
-        }
-      }
-      bool is_selected = false;
-      if (selections) {
-        for (size_t s = 0, ssz = selections->size(); s < ssz; s++) {
-          int value = selections->GetIntegerAt(s);
-          if (value >= 0 && i == static_cast<size_t>(value)) {
-            is_selected = true;
-            break;
-          }
-        }
-      }
+      field.text = choice->GetOptionLabel(i);
+      const bool is_selected = choice->IsItemSelected(i);
       // A row is one line, from the top of what is left.
       field.size = FXSYS_IsFloatZero(font_size) ? 12.0f : font_size;
       float item_height = 0;
@@ -348,7 +366,7 @@ void GenerateTextFieldFormAP(fxcrt::ostringstream& app_stream,
 }
 
 void GenerateComboBoxFormAP(fxcrt::ostringstream& app_stream,
-                            const CPDF_Dictionary* annot_dict,
+                            CPDF_Dictionary* annot_dict,
                             const CFX_FloatRect& bbox,
                             const DefaultAppearanceInfo& da_info,
                             CPDF_AnnotFontMap& map,
@@ -380,7 +398,7 @@ void GenerateComboBoxFormAP(fxcrt::ostringstream& app_stream,
 }
 
 void GenerateListBoxFormAP(fxcrt::ostringstream& app_stream,
-                           const CPDF_Dictionary* annot_dict,
+                           CPDF_Dictionary* annot_dict,
                            const CFX_FloatRect& bbox,
                            const DefaultAppearanceInfo& da_info,
                            CPDF_AnnotFontMap& map,

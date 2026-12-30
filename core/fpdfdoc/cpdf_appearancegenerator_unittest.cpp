@@ -5,6 +5,7 @@
 
 #include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include "constants/annotation_common.h"
@@ -15,6 +16,7 @@
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
+#include "core/fpdfapi/parser/cpdf_null.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
@@ -655,6 +657,89 @@ ByteString DrawBorderedKind(
   return NormalAppearanceContent(annot_dict.Get());
 }
 
+// What a choice field's test sets: /V, and /I as the indices it holds. An
+// absent value or index array leaves the key out.
+struct ChoiceState {
+  std::vector<const char*> value;
+  std::optional<std::vector<int>> indices;
+};
+
+// Every string |content| shows, in the order it is drawn, each after a "*"
+// when it is drawn in white: a list box's marked rows.
+std::vector<ByteString> ShownStrings(const ByteString& content) {
+  std::vector<ByteString> shown;
+  size_t block = 0;
+  while (true) {
+    std::optional<size_t> begin = content.Find("BT\n", block);
+    if (!begin) {
+      return shown;
+    }
+    const size_t end =
+        content.Find("ET\n", *begin).value_or(content.GetLength());
+    const ByteString text = content.Substr(*begin, end - *begin);
+    std::optional<size_t> open = text.Find("(");
+    std::optional<size_t> close = text.Find(") Tj");
+    if (open && close) {
+      const ByteString string = text.Substr(*open + 1, *close - *open - 1);
+      shown.push_back(text.Contains("1 g\n") ? "*" + string : string);
+    }
+    block = end;
+  }
+}
+
+// What a choice field with |options| (each its code and its name) shows in
+// |state|, drawn into the document and, without writing one, for a widget
+// that has no appearance: the two are the same.
+std::vector<ByteString> DrawChoice(
+    uint32_t field_flags,
+    const std::vector<std::pair<const char*, const char*>>& options,
+    const ChoiceState& state) {
+  CPDF_TestDocument doc;
+  AddAcroFormWithHelvetica(&doc);
+  auto annot_dict = MakeAnnotDict("Widget", CFX_FloatRect(50, 50, 250, 110));
+  annot_dict->SetNewFor<CPDF_Name>(pdfium::form_fields::kFT,
+                                   pdfium::form_fields::kCh);
+  annot_dict->SetNewFor<CPDF_Number>(pdfium::form_fields::kFf,
+                                     static_cast<int>(field_flags));
+  annot_dict->SetNewFor<CPDF_String>("DA", "/Helv 12 Tf 0 g");
+  auto opt = annot_dict->SetNewFor<CPDF_Array>("Opt");
+  for (const auto& [code, name] : options) {
+    auto pair = opt->AppendNew<CPDF_Array>();
+    pair->AppendNew<CPDF_String>(code);
+    pair->AppendNew<CPDF_String>(name);
+  }
+  if (state.value.size() == 1) {
+    annot_dict->SetNewFor<CPDF_String>(pdfium::form_fields::kV,
+                                       state.value.front());
+  } else if (state.value.size() > 1) {
+    auto values = annot_dict->SetNewFor<CPDF_Array>(pdfium::form_fields::kV);
+    for (const char* value : state.value) {
+      values->AppendNew<CPDF_String>(value);
+    }
+  }
+  if (state.indices) {
+    auto indices = annot_dict->SetNewFor<CPDF_Array>("I");
+    for (int index : *state.indices) {
+      indices->AppendNew<CPDF_Number>(index);
+    }
+  }
+
+  const auto type = field_flags & pdfium::form_flags::kChoiceCombo
+                        ? CPDF_AppearanceGenerator::kComboBox
+                        : CPDF_AppearanceGenerator::kListBox;
+  std::optional<CPDF_AppearanceGenerator::GeneratedAP> generated =
+      CPDF_AppearanceGenerator::GenerateEphemeralFormAP(&doc, annot_dict.Get(),
+                                                        type);
+  CPDF_AppearanceGenerator::GenerateFormAP(&doc, annot_dict.Get(), type);
+  const std::vector<ByteString> written =
+      ShownStrings(NormalAppearanceContent(annot_dict.Get()));
+  EXPECT_TRUE(generated.has_value());
+  if (generated) {
+    EXPECT_EQ(written, ShownStrings(WrittenContent(generated->normal_stream)));
+  }
+  return written;
+}
+
 }  // namespace
 
 // The one border rule (ISO 32000-1 12.5.2), for every kind the generator
@@ -716,6 +801,169 @@ TEST_F(CPDFAppearanceGeneratorTest, BorderArrayDrawsAsBorderStyleForEveryKind) {
                                  SetBorderStyle(annot_dict, 5, pattern);
                                }),
               dashed);
+  }
+}
+
+// A combo box shows the name of the option its value is the code of, and the
+// value itself when it is none of the options, as Acrobat does.
+TEST_F(CPDFAppearanceGeneratorTest, ComboBoxShowsTheChosenOptionsName) {
+  constexpr uint32_t kCombo = pdfium::form_flags::kChoiceCombo;
+  constexpr uint32_t kEditable = kCombo | pdfium::form_flags::kChoiceEdit;
+  const std::vector<std::pair<const char*, const char*>> countries = {
+      {"nl", "Netherlands"}, {"be", "Belgium"}};
+  using Shown = std::vector<ByteString>;
+
+  EXPECT_EQ(Shown{"Netherlands"}, DrawChoice(kCombo, countries, {{"nl"}, {}}));
+  EXPECT_EQ(Shown{"Belgium"},
+            DrawChoice(kCombo, countries, {{"be"}, std::vector<int>{1}}));
+  EXPECT_EQ(Shown{"Netherlands"},
+            DrawChoice(kEditable, countries, {{"nl"}, {}}));
+
+  // None of the options: what was typed, or a code the options lost.
+  EXPECT_EQ(Shown{"Elsewhere"},
+            DrawChoice(kEditable, countries, {{"Elsewhere"}, {}}));
+  EXPECT_EQ(Shown{"fr"}, DrawChoice(kCombo, countries, {{"fr"}, {}}));
+  EXPECT_EQ(Shown{"fr"},
+            DrawChoice(kCombo, countries, {{"fr"}, std::vector<int>{0}}));
+
+  // /V holds the choice: an /I that names another option is out of date.
+  EXPECT_EQ(Shown{"Netherlands"},
+            DrawChoice(kCombo, countries, {{"nl"}, std::vector<int>{1}}));
+  EXPECT_EQ(Shown{"Netherlands"},
+            DrawChoice(kCombo, countries, {{"nl"}, std::vector<int>{7}}));
+
+  // /I tells options with the same code apart; without it, the first.
+  const std::vector<std::pair<const char*, const char*>> same_code = {
+      {"eu", "Netherlands"}, {"eu", "Belgium"}};
+  EXPECT_EQ(Shown{"Belgium"},
+            DrawChoice(kCombo, same_code, {{"eu"}, std::vector<int>{1}}));
+  EXPECT_EQ(Shown{"Netherlands"}, DrawChoice(kCombo, same_code, {{"eu"}, {}}));
+
+  // No value shows nothing, whatever an option with an empty code is named.
+  const std::vector<std::pair<const char*, const char*>> prompt = {
+      {"", "Choose one"}, {"nl", "Netherlands"}};
+  EXPECT_EQ(Shown{}, DrawChoice(kCombo, prompt, {{}, {}}));
+  EXPECT_EQ(Shown{}, DrawChoice(kCombo, prompt, {{""}, {}}));
+  EXPECT_EQ(Shown{}, DrawChoice(kCombo, prompt, {{""}, std::vector<int>{0}}));
+}
+
+// A list box marks the options its value holds, as the form model reads them:
+// /I alone does not say which rows are chosen.
+TEST_F(CPDFAppearanceGeneratorTest, ListBoxMarksTheOptionsItsValueHolds) {
+  const std::vector<std::pair<const char*, const char*>> countries = {
+      {"nl", "Netherlands"}, {"be", "Belgium"}, {"lu", "Luxembourg"}};
+  using Shown = std::vector<ByteString>;
+
+  const Shown first = {"*Netherlands", "Belgium", "Luxembourg"};
+  EXPECT_EQ(first, DrawChoice(0, countries, {{"nl"}, std::vector<int>{0}}));
+  EXPECT_EQ(first, DrawChoice(0, countries, {{"nl"}, {}}));
+  EXPECT_EQ(first, DrawChoice(0, countries, {{"nl"}, std::vector<int>{1}}));
+
+  constexpr uint32_t kMulti = pdfium::form_flags::kChoiceMultiSelect;
+  const Shown outer = {"*Netherlands", "Belgium", "*Luxembourg"};
+  EXPECT_EQ(outer, DrawChoice(kMulti, countries,
+                              {{"nl", "lu"}, std::vector<int>{0, 2}}));
+  EXPECT_EQ(outer, DrawChoice(kMulti, countries, {{"nl", "lu"}, {}}));
+  EXPECT_EQ(outer,
+            DrawChoice(kMulti, countries, {{"nl", "lu"}, std::vector<int>{1}}));
+
+  // Without a value, /I is all there is to go by.
+  const Shown none = {"Netherlands", "Belgium", "Luxembourg"};
+  const Shown second = {"Netherlands", "*Belgium", "Luxembourg"};
+  EXPECT_EQ(none, DrawChoice(0, countries, {{}, {}}));
+  EXPECT_EQ(second, DrawChoice(0, countries, {{}, std::vector<int>{1}}));
+  EXPECT_EQ(none, DrawChoice(0, countries, {{}, std::vector<int>{-1}}));
+
+  // Two options with one code: the one /I names.
+  const std::vector<std::pair<const char*, const char*>> same_code = {
+      {"eu", "Netherlands"}, {"eu", "Belgium"}};
+  EXPECT_EQ((Shown{"Netherlands", "*Belgium"}),
+            DrawChoice(0, same_code, {{"eu"}, std::vector<int>{1}}));
+}
+
+// The rows a list box marks, and the option a combo box shows, are the ones the
+// form model reports, however the file writes them.
+TEST_F(CPDFAppearanceGeneratorTest, ChoiceFieldsDrawWhatTheFormModelReports) {
+  CPDF_TestDocument doc;
+  AddAcroFormWithHelvetica(&doc);
+  const uint32_t nl = doc.NewIndirect<CPDF_String>("nl")->GetObjNum();
+  using Shown = std::vector<ByteString>;
+  struct Case {
+    const char* name;
+    bool combo;
+    std::vector<std::pair<const char*, const char*>> options;
+    std::function<void(CPDF_Dictionary*)> write;
+    Shown shown;
+  };
+  const auto null_value = [](CPDF_Dictionary* field) {
+    field->SetNewFor<CPDF_Null>("V");
+  };
+  const Case cases[] = {
+      {"a value through a reference",
+       false,
+       {{"nl", "Netherlands"}, {"be", "Belgium"}, {"lu", "Luxembourg"}},
+       [&](CPDF_Dictionary* field) {
+         auto values = field->SetNewFor<CPDF_Array>("V");
+         values->AppendNew<CPDF_Reference>(&doc, nl);
+         values->AppendNew<CPDF_String>("lu");
+         auto indices = field->SetNewFor<CPDF_Array>("I");
+         indices->AppendNew<CPDF_Number>(0);
+         indices->AppendNew<CPDF_Number>(2);
+       },
+       {"*Netherlands", "Belgium", "*Luxembourg"}},
+      {"a null value and an option without a code",
+       false,
+       {{"", "Choose one"}, {"be", "Belgium"}},
+       null_value,
+       {"Choose one", "Belgium"}},
+      {"a null value and an index",
+       false,
+       {{"nl", "Netherlands"}, {"be", "Belgium"}},
+       [&](CPDF_Dictionary* field) {
+         null_value(field);
+         field->SetNewFor<CPDF_Array>("I")->AppendNew<CPDF_Number>(1);
+       },
+       {"Netherlands", "*Belgium"}},
+      {"a null among the values",
+       false,
+       {{"", "Choose one"}, {"be", "Belgium"}},
+       [](CPDF_Dictionary* field) {
+         auto values = field->SetNewFor<CPDF_Array>("V");
+         values->AppendNew<CPDF_Null>();
+         values->AppendNew<CPDF_String>("be");
+       },
+       {"Choose one", "*Belgium"}},
+      {"an index that is a number, not an array",
+       true,
+       {{"eu", "Netherlands"}, {"eu", "Belgium"}},
+       [](CPDF_Dictionary* field) {
+         field->SetNewFor<CPDF_String>("V", "eu");
+         field->SetNewFor<CPDF_Number>("I", 1);
+       },
+       {"Belgium"}},
+  };
+  for (const Case& each : cases) {
+    SCOPED_TRACE(each.name);
+    auto annot_dict = MakeAnnotDict("Widget", CFX_FloatRect(50, 50, 250, 110));
+    annot_dict->SetNewFor<CPDF_Name>("FT", "Ch");
+    annot_dict->SetNewFor<CPDF_Number>(
+        "Ff",
+        static_cast<int>(each.combo ? pdfium::form_flags::kChoiceCombo
+                                    : pdfium::form_flags::kChoiceMultiSelect));
+    annot_dict->SetNewFor<CPDF_String>("DA", "/Helv 12 Tf 0 g");
+    auto opt = annot_dict->SetNewFor<CPDF_Array>("Opt");
+    for (const auto& [code, name] : each.options) {
+      auto pair = opt->AppendNew<CPDF_Array>();
+      pair->AppendNew<CPDF_String>(code);
+      pair->AppendNew<CPDF_String>(name);
+    }
+    each.write(annot_dict.Get());
+    CPDF_AppearanceGenerator::GenerateFormAP(
+        &doc, annot_dict.Get(),
+        each.combo ? CPDF_AppearanceGenerator::kComboBox
+                   : CPDF_AppearanceGenerator::kListBox);
+    EXPECT_EQ(each.shown,
+              ShownStrings(NormalAppearanceContent(annot_dict.Get())));
   }
 }
 
