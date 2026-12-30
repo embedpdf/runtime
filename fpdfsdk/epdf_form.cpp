@@ -188,9 +188,22 @@ bool IsChoiceFamily(int family) {
          family == EPDF_FORMFIELD_FAMILY_LISTBOX;
 }
 
-FieldValueRecord SnapshotFieldValue(RetainPtr<const CPDF_Object> object) {
+// A field's /V or /DV. A checkbox's or radio group's is the name of the state
+// it turns on, and reads as its widgets' on-states do. In a file that has a
+// string there, the string's text is that name.
+FieldValueRecord SnapshotFieldValue(RetainPtr<const CPDF_Object> object,
+                                    bool is_toggle) {
   FieldValueRecord record;
   if (!object || object->IsNull()) {
+    return record;
+  }
+  if (is_toggle && (object->IsName() || object->IsString())) {
+    const ByteString state = object->IsName()
+                                 ? object->GetString()
+                                 : object->GetUnicodeText().ToUTF8();
+    record.kind = EPDF_FORM_VALUE_SCALAR;
+    record.values.push_back(WideString::FromUTF8(
+        epdf::TextFromStateName(state.AsStringView()).AsStringView()));
     return record;
   }
   if (object->IsString() || object->IsName()) {
@@ -218,7 +231,6 @@ FieldValueRecord SnapshotFieldValue(RetainPtr<const CPDF_Object> object) {
   return record;
 }
 
-
 FieldRecord SnapshotField(
     CPDF_Document* document,
     CPDF_FormField* field,
@@ -239,10 +251,13 @@ FieldRecord SnapshotField(
           fpdfdoc::GetEmbedMetadata(field_dict)) {
     record.embed_metadata = ToDictionary(metadata->CloneDirectObject());
   }
+  const bool is_toggle = IsToggleFamily(record.family);
   record.value = SnapshotFieldValue(
-      CPDF_FormField::GetFieldAttrForDict(field_dict, pdfium::form_fields::kV));
-  record.default_value = SnapshotFieldValue(CPDF_FormField::GetFieldAttrForDict(
-      field_dict, pdfium::form_fields::kDV));
+      CPDF_FormField::GetFieldAttrForDict(field_dict, pdfium::form_fields::kV),
+      is_toggle);
+  record.default_value = SnapshotFieldValue(
+      CPDF_FormField::GetFieldAttrForDict(field_dict, pdfium::form_fields::kDV),
+      is_toggle);
 
   static constexpr std::array<CPDF_AAction::AActionType, 4> kActionTypes = {
       CPDF_AAction::kKeyStroke, CPDF_AAction::kFormat, CPDF_AAction::kValidate,
@@ -719,9 +734,13 @@ FieldEntry EmptyEntryFor(const CPDF_Dictionary* field_dict) {
   return entry;
 }
 
+// The name a checkbox's or radio group's one value stands for.
+ByteString StateNameOf(const FieldEntry& entry) {
+  return epdf::StateNameFromText(entry.values[0].ToUTF8().AsStringView());
+}
+
 // Whether |object| already reads as |entry|. A checkbox's or radio group's
-// value is a name (its bytes the value's UTF-8), every other field's a text
-// string.
+// value is a name (StateNameOf()), every other field's a text string.
 bool ReadsAs(const CPDF_Object* object,
              const FieldEntry& entry,
              bool is_toggle) {
@@ -733,8 +752,7 @@ bool ReadsAs(const CPDF_Object* object,
   }
   if (entry.kind == EPDF_FORM_VALUE_SCALAR) {
     if (is_toggle) {
-      return object->IsName() &&
-             object->GetString() == entry.values[0].ToUTF8();
+      return object->IsName() && object->GetString() == StateNameOf(entry);
     }
     return object->IsString() && object->GetUnicodeText() == entry.values[0];
   }
@@ -762,7 +780,7 @@ void SetFieldEntry(CPDF_Dictionary* field,
       return;
     case EPDF_FORM_VALUE_SCALAR:
       if (is_toggle) {
-        field->SetNewFor<CPDF_Name>(key, entry.values[0].ToUTF8());
+        field->SetNewFor<CPDF_Name>(key, StateNameOf(entry));
       } else {
         field->SetNewFor<CPDF_String>(key, entry.values[0].AsStringView());
       }
@@ -1640,7 +1658,8 @@ EPDFForm_GetFieldWidgetOnState(EPDF_FORM_MODEL model,
     return 0;
   }
   return NulTerminateMaybeCopyAndReturnLength(
-      widget->on_state, UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
+      epdf::TextFromStateName(widget->on_state.AsStringView()),
+      UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
 }
 
 FPDF_EXPORT unsigned long FPDF_CALLCONV
@@ -2747,7 +2766,7 @@ EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
       !IsUnattachedWidget(doc, widget_objnum)) {
     return false;
   }
-  const ByteString state(on_state ? on_state : "");
+  const ByteString state = epdf::StateNameFromText(on_state);
   if (author.toggle && (state.IsEmpty() || state == kOffState)) {
     return false;  // toggles need a real on-state name
   }
@@ -2788,7 +2807,7 @@ EPDFForm_AttachWidget(FPDF_DOCUMENT document,
     return false;  // an unknown family is not authorable
   }
   const bool toggle = family == 2 || family == 3;
-  const ByteString state(on_state ? on_state : "");
+  const ByteString state = epdf::StateNameFromText(on_state);
   if (toggle && (state.IsEmpty() || state == kOffState)) {
     return false;  // toggles need a real on-state name
   }

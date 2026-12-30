@@ -588,6 +588,11 @@ WideString PDF_DecodeText(pdfium::span<const uint8_t> span) {
     pdfium::span<wchar_t> dest_buf = result.GetBuffer(span.size());
     for (size_t i = 0; i < span.size(); ++i) {
       dest_buf[i] = kPDFDocEncoding[span[i]];
+      // EmbedPDF(bug-fix): a byte without a character (7F, 9F, AD) reads as
+      // U+FFFD, as in Acrobat: a NUL ends the text there for a caller.
+      if (dest_buf[i] == 0 && span[i] != 0) {
+        dest_buf[i] = 0xFFFD;
+      }
     }
     dest_pos = span.size();
   }

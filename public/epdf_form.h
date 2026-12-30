@@ -343,8 +343,9 @@ EPDFForm_GetFieldWidgetRect(EPDF_FORM_MODEL model,
 
 // Experimental EmbedPDF Extension API.
 // Copy the widget's on-state name (the non-"Off" key of its /AP /N
-// dictionary) into |buffer| as raw PDF name bytes, including the trailing
-// NUL. Only meaningful for checkbox and radio widgets; empty otherwise.
+// dictionary) into |buffer| as UTF-8 text, including the trailing NUL: the
+// text EPDFAnnot_GetAppearanceStateName() gives for that state. Only
+// meaningful for checkbox and radio widgets; empty otherwise.
 // Returns the byte length of the string, or 0 on error. |buffer| may be
 // NULL to query the length. A widget turned on by
 // EPDFForm_SetFieldWidgetsChecked() gets this as its /AS.
@@ -414,8 +415,9 @@ EPDFForm_GetFieldIndexByObjNum(EPDF_FORM_MODEL model, uint32_t field_objnum);
 // What a value writer writes, in the shapes EPDFForm_GetFieldValueKind()
 // reads: EPDF_FORM_VALUE_NONE, EPDF_FORM_VALUE_SCALAR (one value) or
 // EPDF_FORM_VALUE_ARRAY (any number of values, a multi-select list box).
-// The PDF type follows the field: a checkbox's or radio group's value is a
-// name (its bytes are the value's UTF-8), every other field's a text string.
+// The PDF type follows the field: a checkbox's or radio group's value is the
+// name of an on-state, as text (EPDFForm_GetFieldWidgetOnState()), every other
+// field's a text string.
 //
 // NONE says the field holds no value of its own: the key is removed, or,
 // when a parent field holds one, an empty value is written so the parent's
@@ -678,10 +680,11 @@ EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
 //
 // The widget must be an unattached widget annotation (no /Parent, not a
 // field itself). For checkbox/radio fields |on_state| names the widget's
-// checked appearance state and must be non-empty; for other families pass
-// NULL. Adoption wires /Parent + /Kids, seeds toggle /AP states and /AS,
-// and bakes the family-correct appearance stream (a signature field's: its
-// box, EPDFAnnot_GenerateFormFieldAP()). Adopting into a MERGED field
+// checked appearance state (as EPDFForm_GetFieldWidgetOnState() gives it) and
+// must be non-empty; for other families pass NULL. Adoption wires /Parent +
+// /Kids, seeds toggle /AP states and /AS, and bakes the family-correct
+// appearance stream (a signature field's: its box,
+// EPDFAnnot_GenerateFormFieldAP()). Adopting into a MERGED field
 // (EPDFForm_CreateMergedField()) first splits it: the field keeps its object
 // number, and its widget becomes a new kid annotation, whose /P names its
 // page - widget identity changes, field identity never does. |split_objnum| is
@@ -698,8 +701,9 @@ EPDFForm_CreateMergedField(FPDF_DOCUMENT document,
 // |export_value| at the new widget's place; a place the list lacked before
 // it gets that widget's on-state name, the value Acrobat reads for a widget
 // the list has no entry for. For a field without a list, an |export_value|
-// other than |on_state| fails. An empty |export_value| fails: an empty entry
-// reads back as another value. NULL for other families.
+// other than the one its on-state name reads as fails. An empty
+// |export_value| fails: an empty entry reads back as another value. NULL for
+// other families.
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
 EPDFForm_AttachWidget(FPDF_DOCUMENT document,
                       uint32_t field_objnum,

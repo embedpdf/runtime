@@ -1513,10 +1513,16 @@ EPDFAnnot_GetAppearanceStateCount(FPDF_ANNOTATION annot,
                                   FPDF_ANNOT_APPEARANCEMODE appearanceMode);
 
 // Experimental EmbedPDF Extension API.
-// Copy the name of one state of an appearance mode into |buffer| as raw PDF
-// name bytes, including the trailing NUL: the name EPDF_RenderAnnotBitmap
-// takes as its `state`. States are in the subdictionary's key order, which
-// is stable.
+// Copy the name of one state of an appearance mode into |buffer| as UTF-8
+// text, including the trailing NUL: the name EPDF_RenderAnnotBitmap takes as
+// its `state`. States are in the subdictionary's key order, which is stable.
+//
+// A PDF name is bytes in any encoding, and the text gives back the same bytes
+// wherever a state is named: here, by EPDFAnnot_GetAppearanceState() and
+// EPDFForm_GetFieldWidgetOnState(), and in a checkbox's or radio group's
+// value. A name in UTF-8 reads as itself. In a name in another encoding each
+// byte past ASCII reads as '#' and two hex digits, as in the file ("#E9"). A
+// '#' of the name's own that two hex digits follow reads as "#23".
 //
 //   annot          - handle to an annotation.
 //   appearanceMode - one of FPDF_ANNOT_APPEARANCEMODE_*.
@@ -1534,9 +1540,9 @@ EPDFAnnot_GetAppearanceStateName(FPDF_ANNOTATION annot,
                                  unsigned long buflen);
 
 // Experimental EmbedPDF Extension API.
-// Copy the annotation's /AS, the state it shows, into |buffer| as raw PDF
-// name bytes, including the trailing NUL: the same bytes
-// EPDFAnnot_GetAppearanceStateName gives for that state.
+// Copy the annotation's /AS, the state it shows, into |buffer| as UTF-8 text,
+// including the trailing NUL: the text EPDFAnnot_GetAppearanceStateName()
+// gives for that state.
 //
 //   annot  - handle to an annotation.
 //   buffer - receives the name; may be NULL to query the length.

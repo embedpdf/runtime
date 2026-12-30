@@ -469,6 +469,12 @@ TEST(ParserDecodeTest, DecodeText) {
   EXPECT_EQ(L"🎨", PDF_DecodeText(ToSpan("\xFE\xFF\xD8\x3C\xDF\xA8")));
 }
 
+// EmbedPDF(bug-fix): a byte PDFDocEncoding has no character for, inside a text.
+TEST(ParserDecodeTest, DecodeTextWithUndefinedBytes) {
+  EXPECT_EQ(L"a\xFFFD\xFFFD\xFFFD z",
+            PDF_DecodeText(ToSpan("a\x7F\x9F\xAD z")));
+}
+
 // https://crbug.com/42270832
 TEST(ParserDecodeTest, DecodeTextWithUnicodeEscapes) {
   EXPECT_EQ(L"\x0020\x5370\x5237",
@@ -542,7 +548,8 @@ TEST(ParserDecodeTest, RoundTripText) {
       case 0x7F:
       case 0x9F:
       case 0xAD:
-        EXPECT_EQ(ByteString('\0'), reencoded) << "PDFDocEncoding undefined";
+        // EmbedPDF(bug-fix): an undefined byte reads as U+FFFD, not as a NUL.
+        EXPECT_EQ("\xFE\xFF\xFF\xFD", reencoded) << "PDFDocEncoding undefined";
         break;
 
       default:
