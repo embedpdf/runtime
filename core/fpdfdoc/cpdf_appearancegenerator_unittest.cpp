@@ -16,6 +16,7 @@
 #include "core/fpdfapi/parser/cpdf_array.h"
 #include "core/fpdfapi/parser/cpdf_dictionary.h"
 #include "core/fpdfapi/parser/cpdf_name.h"
+#include "core/fpdfapi/parser/cpdf_null.h"
 #include "core/fpdfapi/parser/cpdf_number.h"
 #include "core/fpdfapi/parser/cpdf_reference.h"
 #include "core/fpdfapi/parser/cpdf_stream.h"
@@ -878,6 +879,92 @@ TEST_F(CPDFAppearanceGeneratorTest, ListBoxMarksTheOptionsItsValueHolds) {
       {"eu", "Netherlands"}, {"eu", "Belgium"}};
   EXPECT_EQ((Shown{"Netherlands", "*Belgium"}),
             DrawChoice(0, same_code, {{"eu"}, std::vector<int>{1}}));
+}
+
+// The rows a list box marks, and the option a combo box shows, are the ones the
+// form model reports, however the file writes them.
+TEST_F(CPDFAppearanceGeneratorTest, ChoiceFieldsDrawWhatTheFormModelReports) {
+  CPDF_TestDocument doc;
+  AddAcroFormWithHelvetica(&doc);
+  const uint32_t nl = doc.NewIndirect<CPDF_String>("nl")->GetObjNum();
+  using Shown = std::vector<ByteString>;
+  struct Case {
+    const char* name;
+    bool combo;
+    std::vector<std::pair<const char*, const char*>> options;
+    std::function<void(CPDF_Dictionary*)> write;
+    Shown shown;
+  };
+  const auto null_value = [](CPDF_Dictionary* field) {
+    field->SetNewFor<CPDF_Null>("V");
+  };
+  const Case cases[] = {
+      {"a value through a reference",
+       false,
+       {{"nl", "Netherlands"}, {"be", "Belgium"}, {"lu", "Luxembourg"}},
+       [&](CPDF_Dictionary* field) {
+         auto values = field->SetNewFor<CPDF_Array>("V");
+         values->AppendNew<CPDF_Reference>(&doc, nl);
+         values->AppendNew<CPDF_String>("lu");
+         auto indices = field->SetNewFor<CPDF_Array>("I");
+         indices->AppendNew<CPDF_Number>(0);
+         indices->AppendNew<CPDF_Number>(2);
+       },
+       {"*Netherlands", "Belgium", "*Luxembourg"}},
+      {"a null value and an option without a code",
+       false,
+       {{"", "Choose one"}, {"be", "Belgium"}},
+       null_value,
+       {"Choose one", "Belgium"}},
+      {"a null value and an index",
+       false,
+       {{"nl", "Netherlands"}, {"be", "Belgium"}},
+       [&](CPDF_Dictionary* field) {
+         null_value(field);
+         field->SetNewFor<CPDF_Array>("I")->AppendNew<CPDF_Number>(1);
+       },
+       {"Netherlands", "*Belgium"}},
+      {"a null among the values",
+       false,
+       {{"", "Choose one"}, {"be", "Belgium"}},
+       [](CPDF_Dictionary* field) {
+         auto values = field->SetNewFor<CPDF_Array>("V");
+         values->AppendNew<CPDF_Null>();
+         values->AppendNew<CPDF_String>("be");
+       },
+       {"Choose one", "*Belgium"}},
+      {"an index that is a number, not an array",
+       true,
+       {{"eu", "Netherlands"}, {"eu", "Belgium"}},
+       [](CPDF_Dictionary* field) {
+         field->SetNewFor<CPDF_String>("V", "eu");
+         field->SetNewFor<CPDF_Number>("I", 1);
+       },
+       {"Belgium"}},
+  };
+  for (const Case& each : cases) {
+    SCOPED_TRACE(each.name);
+    auto annot_dict = MakeAnnotDict("Widget", CFX_FloatRect(50, 50, 250, 110));
+    annot_dict->SetNewFor<CPDF_Name>("FT", "Ch");
+    annot_dict->SetNewFor<CPDF_Number>(
+        "Ff",
+        static_cast<int>(each.combo ? pdfium::form_flags::kChoiceCombo
+                                    : pdfium::form_flags::kChoiceMultiSelect));
+    annot_dict->SetNewFor<CPDF_String>("DA", "/Helv 12 Tf 0 g");
+    auto opt = annot_dict->SetNewFor<CPDF_Array>("Opt");
+    for (const auto& [code, name] : each.options) {
+      auto pair = opt->AppendNew<CPDF_Array>();
+      pair->AppendNew<CPDF_String>(code);
+      pair->AppendNew<CPDF_String>(name);
+    }
+    each.write(annot_dict.Get());
+    CPDF_AppearanceGenerator::GenerateFormAP(
+        &doc, annot_dict.Get(),
+        each.combo ? CPDF_AppearanceGenerator::kComboBox
+                   : CPDF_AppearanceGenerator::kListBox);
+    EXPECT_EQ(each.shown,
+              ShownStrings(NormalAppearanceContent(annot_dict.Get())));
+  }
 }
 
 TEST_F(CPDFAppearanceGeneratorTest,
