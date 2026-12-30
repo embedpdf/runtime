@@ -20,6 +20,7 @@
 #include "core/fpdfapi/parser/cpdf_stream.h"
 #include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fpdfapi/parser/cpdf_string.h"
+#include "core/fpdfapi/parser/fpdf_parser_utility.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
 #include "fpdfsdk/epdf_edit_test_util.h"
 #include "public/epdf_action.h"
@@ -707,6 +708,118 @@ TEST_F(EPDFFormEmbedderTest, ToggleValueIsTheNameItIsGiven) {
       model, EPDFForm_GetFieldIndexByObjNum(model, 12u), 0));
   EXPECT_EQ(L"Off", GetCurrentFieldValue(
                         model, EPDFForm_GetFieldIndexByObjNum(model, 12u)));
+  EPDFForm_CloseModel(model);
+}
+
+namespace {
+
+// A radio group (object 4) of two buttons (objects 5 and 6), whose on-states
+// are the names `first` and `second` as a file writes them. The second is
+// the group's default.
+std::string RadioGroupNamed(const std::string& first,
+                            const std::string& second) {
+  const auto button = [](const std::string& state, const char* rect) {
+    return "<< /Type /Annot /Subtype /Widget /Parent 4 0 R /P 3 0 R /F 4 "
+           "/Rect " +
+           std::string(rect) + " /AS /Off /AP << /N << /" + state +
+           " 7 0 R /Off 7 0 R >> >> >>";
+  };
+  return MakePdf({
+      "<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] >> >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] "
+      "/Annots [5 0 R 6 0 R] >>",
+      "<< /FT /Btn /Ff 49152 /T (group) /V /Off /DV /" + second +
+          " /Kids [5 0 R 6 0 R] >>",
+      button(first, "[20 20 40 40]"),
+      button(second, "[60 20 80 40]"),
+      Stream("/Type /XObject /Subtype /Form /BBox [0 0 20 20]", ""),
+  });
+}
+
+// The bytes of the name `dict` holds under `key`.
+ByteString NameBytes(FPDF_DOCUMENT document,
+                     uint32_t object_number,
+                     const char* key) {
+  RetainPtr<const CPDF_Dictionary> dict =
+      GetEffectiveIndirectDictionary(document, object_number);
+  RetainPtr<const CPDF_Object> value = dict ? dict->GetObjectFor(key) : nullptr;
+  return value && value->IsName() ? value->GetString() : ByteString();
+}
+
+}  // namespace
+
+// An on-state is a name: bytes in any encoding. It reads as text the value
+// writers turn back into the same bytes, so /V names the state /AS shows. The
+// default reads as the text of the button it names.
+TEST_F(EPDFFormEmbedderTest, AToggleNameInAnyEncodingIsWrittenBack) {
+  static constexpr struct {
+    const char* first;  // the two names as a file writes them
+    const char* second;
+    const wchar_t* text;  // what the second reads as
+  } kCases[] = {
+      // No UTF-8: the bytes past ASCII as the file writes them. Shift_JIS,
+      // Latin-1, a sequence cut short beside another, and UTF-16BE.
+      {"#82#CD#82#A2", "#82#A2#82#A2", L"#82#A2#82#A2"},
+      {"Ja", "#DCber", L"#DCber"},
+      {"#E8", "#E9", L"#E9"},
+      {"#FE#FF#00J#00a", "#FE#FF#00J#00b", L"#FE#FF#00J#00b"},
+      // UTF-8: its text.
+      {"Yes", "#E3#81#AF", L"\x306F"},
+      // A '#' of the name's own, before two hex digits and elsewhere.
+      {"A", "#2341", L"#2341"},
+      {"C", "C#23", L"C#"},
+  };
+  for (const auto& test : kCases) {
+    SCOPED_TRACE(test.second);
+    const ByteString bytes = PDF_NameDecode(test.second);
+    ASSERT_TRUE(
+        OpenDocumentFromMemory(RadioGroupNamed(test.first, test.second)));
+    const FPDF_BOOL second_on[] = {false, true};
+    ASSERT_TRUE(EPDFForm_SetFieldWidgetsChecked(document(), 4u, second_on, 2,
+                                                nullptr, 0, nullptr));
+
+    EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+    ASSERT_TRUE(model);
+    EXPECT_EQ(WideString(test.text).ToUTF8(),
+              ByteString(GetWidgetOnState(model, 0, 1).c_str()));
+    EXPECT_NE(GetWidgetOnState(model, 0, 0), GetWidgetOnState(model, 0, 1));
+    EXPECT_EQ(test.text, GetDefaultFieldValue(model, 0));
+    EPDFForm_CloseModel(model);
+
+    ASSERT_TRUE(SetOneValue(document(), 4u, test.text));
+    EXPECT_EQ(bytes, NameBytes(document(), 4u, "V"));
+    EXPECT_EQ(bytes, NameBytes(document(), 6u, "AS"));
+    model = EPDFForm_LoadModel(document());
+    ASSERT_TRUE(model);
+    EXPECT_EQ(test.text, GetCurrentFieldValue(model, 0));
+    EPDFForm_CloseModel(model);
+
+    ASSERT_TRUE(SetOneDefault(document(), 4u, L"Off"));
+    ASSERT_TRUE(SetOneDefault(document(), 4u, test.text));
+    EXPECT_EQ(bytes, NameBytes(document(), 4u, "DV"));
+    CloseDocument();
+  }
+}
+
+// Writing the value a field's name already is writes nothing.
+TEST_F(EPDFFormEmbedderTest, TheSameToggleNameIsNotWrittenAgain) {
+  LayerDoc doc;
+  ASSERT_TRUE(OpenLayerFromMemory(RadioGroupNamed("Ja", "#DCber"), &doc));
+  ASSERT_TRUE(SetOneDefault(doc.layer, 4u, L"#DCber"));
+  EXPECT_EQ(0ul, EPDFLayer_GetPromotedObjectCount(doc.layer));
+}
+
+// PDFDocEncoding has no character for the bytes 7F, 9F and AD. In a value they
+// read as U+FFFD, as Acrobat reads them: a NUL would end the text there, and
+// the two buttons would have one value.
+TEST_F(EPDFFormEmbedderTest, AnExportValueIsReadPastAnUndefinedByte) {
+  ASSERT_TRUE(
+      OpenDocumentFromMemory(RadioGroupNamed("#82#AD#82#A2", "#82#AD#82#E9")));
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  EXPECT_EQ(L"\x2021\xFFFD\x2021\xA2", GetWidgetExportValue(model, 0, 0));
+  EXPECT_EQ(L"\x2021\xFFFD\x2021\xE9", GetWidgetExportValue(model, 0, 1));
   EPDFForm_CloseModel(model);
 }
 
@@ -2126,6 +2239,48 @@ TEST_F(EPDFFormEmbedderTest, AttachWidgetsFormsARadioGroup) {
   EXPECT_EQ(L"male", GetCurrentFieldValue(
                          model, EPDFForm_GetFieldIndexByObjNum(model, field)));
   EPDFForm_CloseModel(model);
+  UnloadPage(page);
+}
+
+// A new widget takes the name the form model gives for its neighbour, so the
+// two go on together, whatever the name's encoding.
+TEST_F(EPDFFormEmbedderTest, AWidgetJoinsUnderANameInAnyEncoding) {
+  ASSERT_TRUE(OpenDocumentFromMemory(RadioGroupNamed("Ja", "#82#AD#82#E9")));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  EPDF_FORM_MODEL model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  const std::string state = GetWidgetOnState(model, 0, 1);
+  const std::wstring value = GetWidgetExportValue(model, 0, 1);
+  EPDFForm_CloseModel(model);
+
+  const uint32_t widget = CreateWidgetAnnot(page, 100, 20, 120, 40);
+  ASSERT_GT(widget, 0u);
+  ASSERT_TRUE(EPDFForm_AttachWidget(document(), 4u, widget, state.c_str(),
+                                    GetFPDFWideString(value).get(), 0));
+  const FPDF_BOOL both_on[] = {false, true, true};
+  ASSERT_TRUE(EPDFForm_SetFieldWidgetsChecked(document(), 4u, both_on, 3,
+                                              nullptr, 0, nullptr));
+  EXPECT_EQ("\x82\xAD\x82\xE9", NameBytes(document(), 6u, "AS"));
+  EXPECT_EQ("\x82\xAD\x82\xE9", NameBytes(document(), widget, "AS"));
+  model = EPDFForm_LoadModel(document());
+  ASSERT_TRUE(model);
+  EXPECT_EQ(state, GetWidgetOnState(model, 0, 2));
+  EXPECT_EQ(value, GetWidgetExportValue(model, 0, 2));
+  EPDFForm_CloseModel(model);
+  UnloadPage(page);
+
+  // A widget that is a field of its own takes one too.
+  page = LoadPage(0);
+  ASSERT_TRUE(page);
+  const uint32_t box = CreateWidgetAnnot(page, 140, 20, 160, 40);
+  ASSERT_TRUE(EPDFForm_CreateMergedField(document(), 2 /* checkbox */,
+                                         GetFPDFWideString(L"box").get(), box,
+                                         "ausgew#E4hlt"));
+  const FPDF_BOOL on[] = {true};
+  ASSERT_TRUE(EPDFForm_SetFieldWidgetsChecked(document(), box, on, 1, nullptr,
+                                              0, nullptr));
+  EXPECT_EQ("ausgew\xE4hlt", NameBytes(document(), box, "AS"));
   UnloadPage(page);
 }
 

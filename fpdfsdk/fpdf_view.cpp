@@ -74,6 +74,7 @@
 #include "fpdfsdk/cpdfsdk_pageview.h"
 #include "fpdfsdk/cpdfsdk_renderpage.h"
 #include "fpdfsdk/epdf_budget_pause.h"
+#include "fpdfsdk/epdf_object_helpers.h"
 #include "fxjs/ijs_runtime.h"
 #include "public/epdf_named_pages.h"
 #include "public/epdf_view.h"
@@ -1421,7 +1422,7 @@ EPDF_RenderAnnotBitmap(FPDF_BITMAP bitmap,
       CPDF_Annot::MissingAppearance::kGenerateWhenDrawn);
   // NULL or empty: the state /AS selects (a binding may pass "" for none).
   if (state && state[0]) {
-    pAnnot->SetAppearanceState(ByteString(state));
+    pAnnot->SetAppearanceState(epdf::StateNameFromText(state));
   }
   if (!pAnnot->GetDrawingRect(
           static_cast<CPDF_Annot::AppearanceMode>(appearanceMode))) {
@@ -1498,7 +1499,7 @@ EPDF_RenderAnnotBitmapUnrotated(FPDF_BITMAP bitmap,
       CPDF_Annot::MissingAppearance::kGenerateWhenDrawn);
   // NULL or empty: the state /AS selects (a binding may pass "" for none).
   if (state && state[0]) {
-    pAnnot->SetAppearanceState(ByteString(state));
+    pAnnot->SetAppearanceState(epdf::StateNameFromText(state));
   }
   if (!pAnnot->GetDrawingRect(
           static_cast<CPDF_Annot::AppearanceMode>(appearanceMode))) {

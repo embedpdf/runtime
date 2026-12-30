@@ -46,6 +46,20 @@ bool IsAnnotationOfPage(CPDF_Page* page, CPDF_AnnotContext* annotation);
 // direct one, never is.
 bool IsIndirectObjectOf(const CPDF_Document* doc, const CPDF_Object* object);
 
+// An appearance state's name as UTF-8 text, for a caller that names the state
+// back, and the name such a text stands for. A name is bytes in any encoding,
+// so the text must tell every two names apart, and give back the same bytes:
+//
+// - a name in UTF-8 reads as itself; in any other, each byte past ASCII reads
+//   as the file writes it, '#' and two hex digits ("#E9");
+// - a NUL reads as "#00";
+// - a '#' of the name's own that two hex digits follow reads as "#23".
+//
+// StateNameFromText() takes '#' and two hex digits as that byte, and all else
+// as it is.
+ByteString TextFromStateName(ByteStringView name);
+ByteString StateNameFromText(ByteStringView text);
+
 }  // namespace epdf
 
 #endif  // FPDFSDK_EPDF_OBJECT_HELPERS_H_

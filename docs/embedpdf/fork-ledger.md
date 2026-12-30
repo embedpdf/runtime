@@ -460,16 +460,20 @@ note icons, canonical drawings, widget rendering, and the hooks into our appeara
 drawing is a picture the document holds once: a form XObject, known by the digest of its canonical
 bytes. A stamp's artwork and a mark in a widget each place it with a wrapper of their own, and a
 push button's `/MK` names it as an icon, so one drawing serves all three. A drawing is never
-written after it is made: placing one only reads it.
+written after it is made: placing one only reads it. A state's name, which is bytes in any encoding,
+crosses the API as text that gives back the same bytes: every function that gives or takes one goes
+through `epdf::TextFromStateName` and `epdf::StateNameFromText`.
 **Why.** Annotations look the same in every viewer and survive edits. A picture shown in many
 places is in the file once, and a place added after a signature leaves the drawing the signature
-covers as it was.
+covers as it was. A checkbox is on only when its field's value, its `/AS` and the state's key are the
+same bytes.
 **Where.** `cpdf_annot.cpp`, `cpdf_annotlist.cpp`, `cpdf_annotcontext.cpp`; the drawing calls in
 `epdf_annot.cpp` (`EPDFDoc_CanonicalDrawing`, `EPDFDoc_ImportDrawing`, `EPDFDoc_ExportDrawing`,
 `EPDFDoc_GetDrawings`, `EPDFAnnot_SetDrawing`, `EPDFAnnot_GetDrawing`, `EPDFAnnot_SetMKIcon`,
-`EPDFAnnot_GetMKIcon`) and the wrapper in `epdf_wrapped_appearance.{h,cpp}`.
-**Guarded by.** `epdf_appearance_state_embeddertest.cpp`, the annotation embedder tests,
-`epdf_widget_drawing_embeddertest.cpp`, and
+`EPDFAnnot_GetMKIcon`), the wrapper in `epdf_wrapped_appearance.{h,cpp}`, and the state names in
+`epdf_object_helpers.{h,cpp}`.
+**Guarded by.** `epdf_appearance_state_embeddertest.cpp`, `epdf_object_helpers_unittest.cpp`, the
+annotation embedder tests, `epdf_widget_drawing_embeddertest.cpp`, and
 `EPDFSignatureEmbedderTest.PlacingADrawingAgainLeavesTheSignedRevisionAlone`.
 **When upstream touches this.** Annotation drawing and appearance lookup.
 

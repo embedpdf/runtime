@@ -20,6 +20,7 @@
 #include "core/fpdfapi/parser/cpdf_stream_acc.h"
 #include "core/fxcrt/bytestring.h"
 #include "fpdfsdk/cpdfsdk_helpers.h"
+#include "fpdfsdk/epdf_edit_test_util.h"
 #include "public/cpp/fpdf_scopers.h"
 #include "public/epdf_annot.h"
 #include "public/epdf_view.h"
@@ -397,8 +398,8 @@ TEST_F(EPDFAppearanceStateEmbedderTest, TheShownStateReadsAsTheStateNames) {
   ScopedFPDFPage page(FPDF_LoadPage(doc.get(), 0));
   ASSERT_TRUE(page);
 
-  // The same raw bytes as the state list gives, so a caller can match the
-  // shown state to its image, also when the name isn't ASCII.
+  // The same text as the state list gives, so a caller can match the shown
+  // state to its image, also when the name isn't ASCII.
   ScopedFPDFAnnotation si(FPDFPage_GetAnnot(page.get(), kSi));
   ASSERT_TRUE(si);
   const unsigned long length =
@@ -426,4 +427,42 @@ TEST_F(EPDFAppearanceStateEmbedderTest, TheShownStateReadsAsTheStateNames) {
   ASSERT_TRUE(square);
   EXPECT_EQ(0u, EPDFAnnot_GetAppearanceState(square.get(), nullptr, 0));
   EXPECT_EQ(0u, EPDFAnnot_GetAppearanceState(nullptr, nullptr, 0));
+}
+
+// A state's name is bytes in any encoding. Two that aren't UTF-8 read as
+// different text, and each text draws its own state.
+TEST_F(EPDFAppearanceStateEmbedderTest, AStateNamedInAnyEncodingIsDrawn) {
+  const auto look = [](const char* color) {
+    return Stream("/Type /XObject /Subtype /Form /BBox [0 0 40 40]",
+                  std::string(color) + " rg 0 0 40 40 re f");
+  };
+  ASSERT_TRUE(OpenDocumentFromMemory(MakePdf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] "
+      "/Annots [4 0 R] >>",
+      "<< /Type /Annot /Subtype /Widget /P 3 0 R /F 4 /Rect [20 20 60 60] "
+      "/AS /#82#CD /AP << /N << /#82#CD 5 0 R /#82#A2 6 0 R >> >> >>",
+      look("1 0 0"),
+      look("0 0 1"),
+  })));
+  FPDF_PAGE page = LoadPage(0);
+  ASSERT_TRUE(page);
+  {
+    ScopedFPDFAnnotation annot(FPDFPage_GetAnnot(page, 0));
+    ASSERT_TRUE(annot);
+    EXPECT_EQ((std::vector<std::string>{"#82#A2", "#82#CD"}),
+              StateNames(annot.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL));
+    char shown[8] = {};
+    EXPECT_EQ(7u,
+              EPDFAnnot_GetAppearanceState(annot.get(), shown, sizeof(shown)));
+    EXPECT_STREQ("#82#CD", shown);
+    EXPECT_EQ(kRed,
+              DrawAnnot(page, annot.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL,
+                        "#82#CD", 20, 20));
+    EXPECT_EQ(kBlue,
+              DrawAnnot(page, annot.get(), FPDF_ANNOT_APPEARANCEMODE_NORMAL,
+                        "#82#A2", 20, 20));
+  }
+  UnloadPage(page);
 }

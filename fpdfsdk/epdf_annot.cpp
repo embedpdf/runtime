@@ -64,6 +64,7 @@
 #include "fpdfsdk/cpdfsdk_helpers.h"
 #include "fpdfsdk/epdf_annot_helpers.h"
 #include "fpdfsdk/epdf_appearance_exporter.h"
+#include "fpdfsdk/epdf_object_helpers.h"
 #include "fpdfsdk/epdf_wrapped_appearance.h"
 #include "public/fpdf_annot.h"
 #include "public/fpdf_edit.h"
@@ -4488,7 +4489,8 @@ EPDFAnnot_GetAppearanceStateName(FPDF_ANNOTATION annot,
   }
   // SAFETY: required from caller.
   return NulTerminateMaybeCopyAndReturnLength(
-      names[index], UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
+      epdf::TextFromStateName(names[index].AsStringView()),
+      UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
 }
 
 FPDF_EXPORT unsigned long FPDF_CALLCONV
@@ -4512,7 +4514,8 @@ EPDFAnnot_GetAppearanceState(FPDF_ANNOTATION annot,
   }
   // SAFETY: required from caller.
   return NulTerminateMaybeCopyAndReturnLength(
-      state->GetString(), UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
+      epdf::TextFromStateName(state->GetString().AsStringView()),
+      UNSAFE_BUFFERS(SpanFromFPDFApiArgs(buffer, buflen)));
 }
 
 FPDF_EXPORT FPDF_BOOL FPDF_CALLCONV
