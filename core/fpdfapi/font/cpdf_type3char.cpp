@@ -71,15 +71,29 @@ void CPDF_Type3Char::Transform(CPDF_Font::FormIface* pForm,
                                const CFX_Matrix& matrix) {
   width_ = width_ * matrix.GetXUnit() + 0.5f;
 
+  // EmbedPDF(redaction): compute tight drawn bounds separately from d1 cache
+  // bounds so fonts that emit oversized dummy d1 boxes (e.g. [-10 -10 10 10]
+  // with identity FontMatrix) do not over-redact distant neighbors while
+  // leaving rendering bbox_ untouched.
+  CFX_FloatRect drawn_rect = pForm->CalcBoundingBox();
   CFX_FloatRect char_rect;
   if (bbox_.right <= bbox_.left || bbox_.bottom >= bbox_.top) {
-    char_rect = pForm->CalcBoundingBox();
+    char_rect = drawn_rect;
     TextUnitRectToGlyphUnitRect(&char_rect);
   } else {
     char_rect = CFX_FloatRect(bbox_);
   }
 
   bbox_ = matrix.TransformRect(char_rect).ToRoundedFxRect();
+  if (!drawn_rect.IsEmpty()) {
+    TextUnitRectToGlyphUnitRect(&drawn_rect);
+    tight_bbox_ = matrix.TransformRect(drawn_rect).ToRoundedFxRect();
+  } else {
+    // Whitespace / empty CharProc: keep a small baseline box along advance
+    // width instead of an oversized d1 cache box. FX_RECT is (l, t, r, b)
+    // with top > bottom in PDF glyph space.
+    tight_bbox_ = FX_RECT(0, 200, std::max(0, width_), 0);
+  }
 }
 
 void CPDF_Type3Char::SetForm(std::unique_ptr<CPDF_Font::FormIface> pForm) {

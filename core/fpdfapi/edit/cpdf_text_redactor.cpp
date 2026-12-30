@@ -19,6 +19,7 @@
 #include "core/fpdfapi/edit/cpdf_type3_redactor.h"
 #include "core/fpdfapi/font/cpdf_cidfont.h"
 #include "core/fpdfapi/font/cpdf_font.h"
+#include "core/fpdfapi/font/cpdf_type3font.h"
 #include "core/fpdfapi/page/cpdf_clippath.h"
 #include "core/fpdfapi/page/cpdf_form.h"
 #include "core/fpdfapi/page/cpdf_formobject.h"
@@ -224,7 +225,11 @@ CFX_FloatRect GlyphLocalBox(const CPDF_TextObject* to,
                             CPDF_Font* font,
                             uint32_t code,
                             const CPDF_TextObject::Item& it) {
-  FX_RECT r_font_units = font->GetCharBBox(code);
+  // EmbedPDF(redaction): use tight drawn glyph bounds for Type3 fonts so
+  // oversized d1 cache boxes do not wipe neighboring unredacted text.
+  const FX_RECT r_font_units =
+      font->IsType3Font() ? font->AsType3Font()->GetTightCharBBox(code)
+                          : font->GetCharBBox(code);
   const float fs = to->GetFontSize();
 
   CFX_FloatRect glyph_box(
