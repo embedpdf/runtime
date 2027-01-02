@@ -2141,3 +2141,105 @@ TEST_F(EPDFRedactEmbedderTest, ADecodedImagesMatteIsWrittenInItsNewColorSpace) {
     EXPECT_EQ(3u, matte->size());
   }
 }
+
+// Clipping text (4-7 Tr) attached to an otherwise untouched page object must
+// dirty that object so content regeneration rewrites the stream and removes
+// the redacted clip text from the saved file.
+TEST_F(EPDFRedactEmbedderTest, RedactsClippingTextWithoutOtherObjectMutations) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> >>",
+      StreamObject("",
+                   "q BT /F1 24 Tf 7 Tr 20 50 Td (SECRET) Tj ET "
+                   "0 0 0 rg 10 120 100 40 re f Q"),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  });
+  for (bool layer : {false, true}) {
+    SCOPED_TRACE(layer ? "layer transaction" : "document");
+    OpenedPdf opened = OpenPdf(input, layer);
+    ASSERT_TRUE(opened.doc);
+    ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+    ASSERT_TRUE(page);
+    ASSERT_NO_FATAL_FAILURE(
+        MarkAndApply(opened.doc.get(), page.get(), layer, {15, 80, 160, 45}));
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    const std::string saved = GetString();
+    EXPECT_EQ(std::string::npos, saved.find("SECRET"));
+    OpenedPdf reopened = OpenPdf(saved, /*layer=*/false);
+    ASSERT_TRUE(reopened.doc);
+    ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+    ASSERT_TRUE(reopened_page);
+    EXPECT_EQ(L"", ReadText(reopened_page.get()));
+  }
+}
+
+// Fonts with empty glyph outlines (such as OCR GlyphLessFont) report a 0x0
+// glyph bbox. Falling back to advance width and font metrics prevents a box
+// above the baseline from missing the invisible text.
+TEST_F(EPDFRedactEmbedderTest, RedactsEmptyBBoxGlyphsUsingFontMetricsFallback) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> >>",
+      StreamObject("", "BT /F1 20 Tf 3 Tr 20 50 Td (AA) Tj ET"),
+      "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 0 0] "
+      "/FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /A 6 0 R >> "
+      "/Encoding << /Type /Encoding /Differences [65 /A] >> "
+      "/FirstChar 65 /LastChar 65 /Widths [600] >>",
+      StreamObject("", "600 0 d0"),
+  });
+  for (bool layer : {false, true}) {
+    SCOPED_TRACE(layer ? "layer transaction" : "document");
+    OpenedPdf opened = OpenPdf(input, layer);
+    ASSERT_TRUE(opened.doc);
+    ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+    ASSERT_TRUE(page);
+    ASSERT_EQ(L"AA", ReadText(page.get()));
+    // Starts above the baseline (y=54 > 50): a collapsed 0x0 bbox at y=50
+    // misses this rect completely.
+    ASSERT_NO_FATAL_FAILURE(
+        MarkAndApply(opened.doc.get(), page.get(), layer, {18, 72, 60, 54}));
+    ClearString();
+    ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+    OpenedPdf reopened = OpenPdf(GetString(), /*layer=*/false);
+    ASSERT_TRUE(reopened.doc);
+    ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+    ASSERT_TRUE(reopened_page);
+    EXPECT_EQ(L"", ReadText(reopened_page.get()));
+  }
+}
+
+// Text drawn with font size 0 (/F1 0 Tf) must not divide by zero and emit NaN
+// into the rewritten content stream.
+TEST_F(EPDFRedactEmbedderTest, RedactsZeroFontSizeTextWithoutNaN) {
+  const std::string input = PdfOf({
+      "<< /Type /Catalog /Pages 2 0 R >>",
+      "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+      "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 200] /Contents 4 0 R "
+      "/Resources << /Font << /F1 5 0 R >> >> >>",
+      StreamObject("",
+                   "BT /F1 0 Tf 20 50 Td (AB) Tj ET "
+                   "BT /F1 18 Tf 20 120 Td (KEEP) Tj ET"),
+      "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  });
+  OpenedPdf opened = OpenPdf(input, /*layer=*/false);
+  ASSERT_TRUE(opened.doc);
+  ScopedFPDFPage page(FPDF_LoadPage(opened.doc.get(), 0));
+  ASSERT_TRUE(page);
+  ASSERT_NO_FATAL_FAILURE(
+      MarkAndApply(opened.doc.get(), page.get(), false, {10, 70, 80, 40}));
+  ClearString();
+  ASSERT_TRUE(FPDF_SaveAsCopy(opened.doc.get(), this, FPDF_NO_INCREMENTAL));
+  const std::string saved = GetString();
+  EXPECT_EQ(std::string::npos, saved.find("nan"));
+  EXPECT_EQ(std::string::npos, saved.find("NaN"));
+  OpenedPdf reopened = OpenPdf(saved, /*layer=*/false);
+  ASSERT_TRUE(reopened.doc);
+  ScopedFPDFPage reopened_page(FPDF_LoadPage(reopened.doc.get(), 0));
+  ASSERT_TRUE(reopened_page);
+  EXPECT_EQ(L"KEEP", ReadText(reopened_page.get()));
+}
